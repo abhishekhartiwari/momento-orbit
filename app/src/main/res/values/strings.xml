@@ -1,0 +1,12 @@
+<resources>
+    <string name="app_name">WishDay Calendar</string>
+    <string name="widget_description">Quick view of upcoming birthdays, anniversaries, daily tasks, and one-tap voice or manual event entry.</string>
+    <string name="sign_in_with_google">Sign in with Google</string>
+    <string name="auth_subtitle">Never miss a birthday, anniversary, or daily task. Sync your calendar and WhatsApp wishes across all devices.</string>
+    <string name="nav_calendar">Calendar</string>
+    <string name="nav_celebrations">Birthdays</string>
+    <string name="nav_whatsapp">Wishes</string>
+    <string name="nav_sync_widget">Sync &amp; Cloud</string>
+    <string name="fab_add_event">Add Event</string>
+    <string name="fab_voice_entry">Voice AI Entry</string>
+</resources>

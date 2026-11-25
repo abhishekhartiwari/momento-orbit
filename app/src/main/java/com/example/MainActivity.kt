@@ -1,0 +1,640 @@
+package com.example
+
+import android.Manifest
+import android.os.Build
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Chat
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Cake
+import androidx.compose.material.icons.filled.CalendarMonth
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.CloudSync
+import androidx.compose.material.icons.filled.DarkMode
+import androidx.compose.material.icons.filled.LightMode
+import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExtendedFloatingActionButton
+import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SmallFloatingActionButton
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.credentials.CredentialManager
+import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
+import com.example.data.ai.VoiceAiParser
+import com.example.data.model.CalendarEvent
+import com.example.data.model.CalendarZoomMode
+import com.example.data.model.DefaultCatalog
+import com.example.data.model.EventType
+import com.example.data.preferences.ThemeMode
+import com.example.data.preferences.ThemePreferences
+import com.example.data.repository.EventRepository
+import com.example.ui.auth.AuthScreen
+import com.example.ui.auth.signOut
+import com.example.ui.components.AddEditEventSheet
+import com.example.ui.components.MultiZoomCalendarSection
+import com.example.ui.components.VoiceAiEntrySheet
+import com.example.ui.screens.CelebrationsAndCategoriesScreen
+import com.example.ui.screens.SyncCloudAndWidgetScreen
+import com.example.ui.screens.WhatsAppTemplatesHubScreen
+import com.example.ui.theme.ChampagneGold
+import com.example.ui.theme.MintEvent
+import com.example.ui.theme.MomentoOrbitTheme
+import com.example.ui.viewmodel.MomentoViewModel
+import com.example.ui.viewmodel.UiState
+import com.example.util.ReminderScheduler
+import com.example.util.WhatsAppHelper
+import com.example.util.configureAppCheck
+import com.example.widget.MomentoAppWidgetProvider
+import com.google.firebase.Firebase
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.FirebaseUser
+import com.google.firebase.auth.auth
+import com.google.firebase.firestore.FirebaseFirestore
+import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.callbackFlow
+
+internal fun FirebaseAuth.authStateFlow(): Flow<FirebaseUser?> = callbackFlow {
+    val listener = FirebaseAuth.AuthStateListener { auth ->
+        trySend(auth.currentUser)
+    }
+    addAuthStateListener(listener)
+    awaitClose { removeAuthStateListener(listener) }
+}
+
+class MainActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+
+        // STEP 1: Mandatory App Check configuration with launch intent before any UI or Firebase calls
+        configureAppCheck(this, intent)
+
+        enableEdgeToEdge()
+
+        val initialWidgetAction = intent?.getStringExtra(MomentoAppWidgetProvider.EXTRA_WIDGET_ACTION)
+
+        setContent {
+            val themePrefs = remember { ThemePreferences(applicationContext) }
+            val prefsState by themePrefs.preferencesFlow.collectAsStateWithLifecycle(
+                initialValue = com.example.data.preferences.UserPreferencesState()
+            )
+
+            MomentoOrbitTheme(themeMode = prefsState.themeMode) {
+                Surface(
+                    modifier = Modifier.fillMaxSize(),
+                    color = MaterialTheme.colorScheme.background
+                ) {
+                    AppNavigation(initialWidgetAction = initialWidgetAction)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun AppNavigation(
+    auth: FirebaseAuth = Firebase.auth,
+    initialWidgetAction: String? = null
+) {
+    val currentUser by auth.authStateFlow().collectAsStateWithLifecycle(initialValue = auth.currentUser)
+    val user = currentUser
+
+    if (user == null) {
+        AuthScreen(
+            onAuthSuccess = { /* AuthStateListener automatically updates currentUser */ }
+        )
+    } else {
+        val uid = user.uid
+        key(uid) {
+            MainFeatureScreen(
+                currentUserId = uid,
+                initialWidgetAction = initialWidgetAction
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun MainFeatureScreen(
+    currentUserId: String,
+    initialWidgetAction: String? = null
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val credentialManager = remember(context) { CredentialManager.create(context) }
+
+    val viewModel: MomentoViewModel = viewModel(
+        key = currentUserId,
+        factory = viewModelFactory {
+            initializer {
+                val app = checkNotNull(this[APPLICATION_KEY]) {
+                    "APPLICATION_KEY missing from CreationExtras"
+                }
+                val databaseId = app.getString(R.string.firestore_database_id)
+                val db = FirebaseFirestore.getInstance(databaseId)
+                MomentoViewModel(
+                    repository = EventRepository(db),
+                    themePreferences = ThemePreferences(app),
+                    voiceAiParser = VoiceAiParser(),
+                    currentUserId = currentUserId
+                )
+            }
+        }
+    )
+
+    val eventsUiState by viewModel.eventsState.collectAsStateWithLifecycle()
+    val filteredEvents by viewModel.filteredEventsFlow.collectAsStateWithLifecycle()
+    val categories by viewModel.categoriesState.collectAsStateWithLifecycle()
+    val templates by viewModel.templatesState.collectAsStateWithLifecycle()
+    val userPrefs by viewModel.userPreferences.collectAsStateWithLifecycle()
+    val selectedDate by viewModel.selectedDate.collectAsStateWithLifecycle()
+    val currentYearMonth by viewModel.currentYearMonth.collectAsStateWithLifecycle()
+    val zoomMode by viewModel.zoomMode.collectAsStateWithLifecycle()
+    val selectedCategoryFilter by viewModel.selectedCategoryFilter.collectAsStateWithLifecycle()
+    val voiceAiState by viewModel.voiceAiState.collectAsStateWithLifecycle()
+    val wishCraftState by viewModel.wishCraftState.collectAsStateWithLifecycle()
+    val statusBanner by viewModel.statusBanner.collectAsStateWithLifecycle()
+
+    var currentTab by rememberSaveable { mutableIntStateOf(0) }
+    var showAddEditModal by rememberSaveable { mutableStateOf(false) }
+    var editingEvent by remember { mutableStateOf<CalendarEvent?>(null) }
+    var showVoiceAiModal by rememberSaveable { mutableStateOf(false) }
+
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { /* Handled gracefully */ }
+
+    LaunchedEffect(initialWidgetAction) {
+        if (initialWidgetAction == MomentoAppWidgetProvider.ACTION_OPEN_ADD) {
+            editingEvent = null
+            showAddEditModal = true
+        } else if (initialWidgetAction == MomentoAppWidgetProvider.ACTION_OPEN_VOICE) {
+            showVoiceAiModal = true
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
+
+    // BackHandler for secondary tabs or zoomed-in day view
+    BackHandler(enabled = currentTab != 0 || zoomMode != CalendarZoomMode.MONTH_1) {
+        if (currentTab != 0) {
+            currentTab = 0
+        } else if (zoomMode == CalendarZoomMode.DAY_DETAIL) {
+            viewModel.setZoomMode(CalendarZoomMode.MONTH_1)
+        } else {
+            viewModel.setZoomMode(CalendarZoomMode.MONTH_1)
+        }
+    }
+
+    Scaffold(
+        contentWindowInsets = WindowInsets.safeDrawing,
+        topBar = {
+            TopAppBar(
+                title = {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Image(
+                            painter = painterResource(
+                                id = R.drawable.wishday_calendar_logo_1795608301309
+                            ),
+                            contentDescription = "WishDay Calendar Logo",
+                            modifier = Modifier
+                                .size(34.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                        )
+                        Column {
+                            Text(
+                                text = "WishDay Calendar",
+                                style = MaterialTheme.typography.titleLarge,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = "Birthdays • Anniversaries • Tasks",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                },
+                actions = {
+                    IconButton(
+                        onClick = { showVoiceAiModal = true },
+                        modifier = Modifier.testTag("top_bar_voice_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Mic,
+                            contentDescription = "Voice Natural Language Entry",
+                            tint = MintEvent
+                        )
+                    }
+                    IconButton(
+                        onClick = {
+                            val nextTheme = when (userPrefs.themeMode) {
+                                ThemeMode.DARK -> ThemeMode.LIGHT
+                                ThemeMode.LIGHT -> ThemeMode.DARK
+                                ThemeMode.SYSTEM -> ThemeMode.DARK
+                            }
+                            viewModel.setThemeMode(nextTheme)
+                        },
+                        modifier = Modifier.testTag("top_bar_theme_toggle")
+                    ) {
+                        Icon(
+                            imageVector = if (userPrefs.themeMode == ThemeMode.DARK) {
+                                Icons.Default.LightMode
+                            } else {
+                                Icons.Default.DarkMode
+                            },
+                            contentDescription = "Toggle Dark/Light Theme",
+                            tint = ChampagneGold
+                        )
+                    }
+                },
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = MaterialTheme.colorScheme.background
+                )
+            )
+        },
+        bottomBar = {
+            NavigationBar {
+                NavigationBarItem(
+                    selected = currentTab == 0,
+                    onClick = { currentTab = 0 },
+                    icon = { Icon(Icons.Default.CalendarMonth, contentDescription = null) },
+                    label = { Text("Calendar") },
+                    modifier = Modifier.testTag("nav_tab_calendar")
+                )
+                NavigationBarItem(
+                    selected = currentTab == 1,
+                    onClick = { currentTab = 1 },
+                    icon = { Icon(Icons.Default.Cake, contentDescription = null) },
+                    label = { Text("Birthdays") },
+                    modifier = Modifier.testTag("nav_tab_celebrations")
+                )
+                NavigationBarItem(
+                    selected = currentTab == 2,
+                    onClick = { currentTab = 2 },
+                    icon = { Icon(Icons.AutoMirrored.Filled.Chat, contentDescription = null) },
+                    label = { Text("Wishes") },
+                    modifier = Modifier.testTag("nav_tab_whatsapp")
+                )
+                NavigationBarItem(
+                    selected = currentTab == 3,
+                    onClick = { currentTab = 3 },
+                    icon = { Icon(Icons.Default.CloudSync, contentDescription = null) },
+                    label = { Text("Sync & Cloud") },
+                    modifier = Modifier.testTag("nav_tab_sync")
+                )
+            }
+        },
+        floatingActionButton = {
+            Column(
+                horizontalAlignment = Alignment.End,
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                SmallFloatingActionButton(
+                    onClick = { showVoiceAiModal = true },
+                    containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                    modifier = Modifier.testTag("fab_voice_entry")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Mic,
+                            contentDescription = "Speak to Add Event",
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Speak", style = MaterialTheme.typography.labelLarge)
+                    }
+                }
+
+                ExtendedFloatingActionButton(
+                    onClick = {
+                        editingEvent = null
+                        showAddEditModal = true
+                    },
+                    icon = { Icon(Icons.Default.Add, contentDescription = "Add Event") },
+                    text = { Text("Add Event") },
+                    containerColor = MaterialTheme.colorScheme.primary,
+                    contentColor = MaterialTheme.colorScheme.onPrimary,
+                    modifier = Modifier.testTag("fab_add_event")
+                )
+            }
+        }
+    ) { innerPadding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+                .verticalScroll(rememberScrollState())
+        ) {
+            // Optional Status Banner
+            if (statusBanner != null) {
+                Card(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 6.dp),
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.primaryContainer
+                    )
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = statusBanner ?: "",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            modifier = Modifier.weight(1f)
+                        )
+                        IconButton(
+                            onClick = { viewModel.dismissBanner() },
+                            modifier = Modifier.size(28.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Close,
+                                contentDescription = "Dismiss Banner",
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    }
+                }
+            }
+
+            when (val state = eventsUiState) {
+                is UiState.Loading -> {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 48.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        CircularProgressIndicator()
+                    }
+                }
+                is UiState.Error -> {
+                    Card(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(16.dp),
+                        colors = CardDefaults.cardColors(
+                            containerColor = MaterialTheme.colorScheme.errorContainer
+                        )
+                    ) {
+                        Text(
+                            text = state.message,
+                            color = MaterialTheme.colorScheme.onErrorContainer,
+                            modifier = Modifier.padding(16.dp)
+                        )
+                    }
+                }
+                is UiState.Success -> {
+                    when (currentTab) {
+                        0 -> MultiZoomCalendarSection(
+                            zoomMode = zoomMode,
+                            currentYearMonth = currentYearMonth,
+                            selectedDate = selectedDate,
+                            events = filteredEvents,
+                            categories = categories,
+                            selectedCategoryFilter = selectedCategoryFilter,
+                            onSelectCategoryFilter = { viewModel.setCategoryFilter(it) },
+                            onZoomModeChange = { viewModel.setZoomMode(it) },
+                            onStepZoom = { viewModel.stepZoom(it) },
+                            onNavigatePeriod = { viewModel.navigatePeriod(it) },
+                            onJumpToToday = { viewModel.jumpToToday() },
+                            onSelectMonthAndExpand = { viewModel.selectMonthAndExpand(it) },
+                            onSelectDate = { date, openDay -> viewModel.selectDate(date, openDay) },
+                            onAddEventForDate = { date ->
+                                viewModel.selectDate(date, false)
+                                editingEvent = null
+                                showAddEditModal = true
+                            },
+                            onEditEvent = { ev ->
+                                editingEvent = ev
+                                showAddEditModal = true
+                            },
+                            onDeleteEvent = { id -> viewModel.deleteEvent(context, id) },
+                            onToggleTaskCompleted = { ev -> viewModel.toggleTaskCompleted(context, ev) },
+                            onSendWhatsAppWish = { ev ->
+                                val msg = DefaultCatalog.formatTemplate(
+                                    ev.whatsappTemplate.ifBlank {
+                                        DefaultCatalog.builtInTemplates.first().messageBody
+                                    },
+                                    ev
+                                )
+                                WhatsAppHelper.sendWhatsAppWish(context, ev.contactPhone, msg)
+                            },
+                            onSendWhatsAppReminder = { ev ->
+                                WhatsAppHelper.sendWhatsAppSelfReminder(context, ev)
+                            },
+                            onTestPushNotification = { ev ->
+                                ReminderScheduler.triggerInstantNotificationPreview(context, ev)
+                                viewModel.showBanner("Sent push notification & WhatsApp shortcut for \"${ev.title}\"!")
+                            },
+                            onSeedSampleData = { viewModel.seedSampleCelebrations(context) }
+                        )
+
+                        1 -> CelebrationsAndCategoriesScreen(
+                            events = state.data,
+                            categories = categories,
+                            onCreateCategory = { name, hex ->
+                                viewModel.addCustomCategory(name, hex, "label")
+                            },
+                            onDeleteCategory = { id -> viewModel.deleteCustomCategory(id) },
+                            onEditEvent = { ev ->
+                                editingEvent = ev
+                                showAddEditModal = true
+                            },
+                            onDeleteEvent = { id -> viewModel.deleteEvent(context, id) },
+                            onToggleCompleted = { ev -> viewModel.toggleTaskCompleted(context, ev) },
+                            onSendWhatsAppWish = { ev ->
+                                val msg = DefaultCatalog.formatTemplate(
+                                    ev.whatsappTemplate.ifBlank {
+                                        DefaultCatalog.builtInTemplates.first().messageBody
+                                    },
+                                    ev
+                                )
+                                WhatsAppHelper.sendWhatsAppWish(context, ev.contactPhone, msg)
+                            },
+                            onSendWhatsAppReminder = { ev ->
+                                WhatsAppHelper.sendWhatsAppSelfReminder(context, ev)
+                            },
+                            onTestPushNotification = { ev ->
+                                ReminderScheduler.triggerInstantNotificationPreview(context, ev)
+                                viewModel.showBanner("Triggered push reminder for \"${ev.title}\"!")
+                            }
+                        )
+
+                        2 -> WhatsAppTemplatesHubScreen(
+                            events = state.data,
+                            templates = templates,
+                            wishCraftState = wishCraftState,
+                            onCraftAiWish = { name, occ, tone, extra ->
+                                viewModel.craftAiWhatsAppWish(name, occ, tone, extra)
+                            },
+                            onSaveCustomTemplate = { title, type, body ->
+                                viewModel.addCustomTemplate(title, type, body)
+                            },
+                            onDeleteCustomTemplate = { id ->
+                                viewModel.deleteCustomTemplate(id)
+                            }
+                        )
+
+                        3 -> SyncCloudAndWidgetScreen(
+                            events = state.data,
+                            categoriesCount = categories.size,
+                            templatesCount = templates.size,
+                            userPreferences = userPrefs,
+                            onImportGoogleCalendar = { viewModel.importFromGoogleCalendar(context) },
+                            onExportAllToGoogleCalendar = { viewModel.syncAllEventsToGoogleCalendar(context) },
+                            onVerifyCloudBackup = { viewModel.verifyCloudBackupNow(context) },
+                            onRefreshWidget = {
+                                viewModel.refreshHomeWidget(context)
+                                viewModel.showBanner("Home Screen Widget synced with latest upcoming events!")
+                            },
+                            onThemeModeChange = { viewModel.setThemeMode(it) },
+                            onPushToggle = { viewModel.setPushNotificationsEnabled(it) },
+                            onWhatsAppRemindToggle = { viewModel.setWhatsappAutoRemind(it) },
+                            onTestPushNotification = {
+                                val sampleEvent = state.data.firstOrNull() ?: CalendarEvent(
+                                    title = "Priya's Birthday",
+                                    dateIso = selectedDate.toString(),
+                                    time24 = "09:00",
+                                    eventType = EventType.BIRTHDAY.name,
+                                    categoryName = "Birthday",
+                                    contactName = "Priya",
+                                    whatsappTemplate = "Happy Birthday Priya! 🎂✨"
+                                )
+                                ReminderScheduler.triggerInstantNotificationPreview(context, sampleEvent)
+                                viewModel.showBanner("Sent live push notification with WhatsApp Wish action!")
+                            },
+                            onOpenAddEvent = {
+                                editingEvent = null
+                                showAddEditModal = true
+                            },
+                            onOpenVoiceEntry = { showVoiceAiModal = true },
+                            onSignOut = {
+                                signOut(credentialManager = credentialManager, scope = scope)
+                            }
+                        )
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(110.dp))
+        }
+    }
+
+    if (showAddEditModal) {
+        val currentSavedEvents = (eventsUiState as? UiState.Success)?.data.orEmpty()
+        AddEditEventSheet(
+            initialDate = selectedDate,
+            existingEvent = editingEvent,
+            categories = categories,
+            templates = templates,
+            savedEvents = currentSavedEvents,
+            onDismiss = {
+                showAddEditModal = false
+                editingEvent = null
+            },
+            onCreateCustomCategory = { name, hex ->
+                viewModel.addCustomCategory(name, hex, "label")
+            },
+            onSaveEvent = { event, syncGoogle ->
+                viewModel.saveEvent(context, event, syncGoogle) {
+                    showAddEditModal = false
+                    editingEvent = null
+                }
+            }
+        )
+    }
+
+    if (showVoiceAiModal) {
+        VoiceAiEntrySheet(
+            voiceAiState = voiceAiState,
+            onDismiss = {
+                showVoiceAiModal = false
+                viewModel.resetVoiceAiState()
+            },
+            onParseUtterance = { text ->
+                viewModel.parseVoiceNaturalLanguage(text)
+            },
+            onConfirmParsedEvent = { parsedEvent ->
+                viewModel.saveEvent(context, parsedEvent, syncToGoogleCalendar = false) {
+                    showVoiceAiModal = false
+                    viewModel.resetVoiceAiState()
+                }
+            },
+            onResetVoiceState = { viewModel.resetVoiceAiState() }
+        )
+    }
+}

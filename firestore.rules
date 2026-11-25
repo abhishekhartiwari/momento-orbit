@@ -1,0 +1,176 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Pillar 1: Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidEventType(t) {
+      return t is string && (t == 'BIRTHDAY' || t == 'ANNIVERSARY' || t == 'EVENT' || t == 'TASK');
+    }
+
+    function isValidCalendarEvent(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.userId == request.auth.uid &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 200 &&
+             data.dateIso is string && data.dateIso.size() == 10 && data.dateIso.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$') &&
+             data.time24 is string && data.time24.size() == 5 &&
+             isValidEventType(data.eventType) &&
+             data.categoryId is string && data.categoryId.size() >= 1 && data.categoryId.size() <= 100 &&
+             data.categoryName is string && data.categoryName.size() >= 1 && data.categoryName.size() <= 60 &&
+             data.colorHex is string && data.colorHex.size() >= 4 && data.colorHex.size() <= 12 &&
+             data.notes is string && data.notes.size() <= 1000 &&
+             data.contactName is string && data.contactName.size() <= 120 &&
+             data.contactPhone is string && data.contactPhone.size() <= 40 &&
+             data.whatsappTemplate is string && data.whatsappTemplate.size() <= 1000 &&
+             data.whatsappReminderEnabled is bool &&
+             data.reminderDaysBefore is int && data.reminderDaysBefore >= 0 && data.reminderDaysBefore <= 365 &&
+             data.recurringYearly is bool &&
+             data.isCompleted is bool &&
+             data.syncedToGoogleCalendar is bool &&
+             data.originYear is int && data.originYear >= 0 && data.originYear <= 3000 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidEventCategory(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.userId == request.auth.uid &&
+             data.name is string && data.name.size() >= 1 && data.name.size() <= 60 &&
+             data.colorHex is string && data.colorHex.size() >= 4 && data.colorHex.size() <= 12 &&
+             data.iconName is string && data.iconName.size() >= 1 && data.iconName.size() <= 40 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidMessageTemplate(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.userId == request.auth.uid &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 100 &&
+             isValidEventType(data.eventType) &&
+             data.messageBody is string && data.messageBody.size() >= 1 && data.messageBody.size() <= 1000 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    match /users/{userId}/events/{eventId} {
+      allow get: if isOwner(userId) && isValidId(userId) && isValidId(eventId);
+      allow list: if isOwner(userId);
+
+      allow create: if isOwner(userId) &&
+                       isValidId(userId) &&
+                       isValidId(eventId) &&
+                       incoming().keys().hasAll([
+                         'userId', 'title', 'dateIso', 'time24', 'eventType',
+                         'categoryId', 'categoryName', 'colorHex', 'notes',
+                         'contactName', 'contactPhone', 'whatsappTemplate',
+                         'whatsappReminderEnabled', 'reminderDaysBefore',
+                         'recurringYearly', 'isCompleted', 'syncedToGoogleCalendar',
+                         'originYear', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'title', 'dateIso', 'time24', 'eventType',
+                         'categoryId', 'categoryName', 'colorHex', 'notes',
+                         'contactName', 'contactPhone', 'whatsappTemplate',
+                         'whatsappReminderEnabled', 'reminderDaysBefore',
+                         'recurringYearly', 'isCompleted', 'syncedToGoogleCalendar',
+                         'originYear', 'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidCalendarEvent(incoming());
+
+      allow update: if isOwner(userId) &&
+                       isValidId(userId) &&
+                       isValidId(eventId) &&
+                       isValidCalendarEvent(incoming()) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'title', 'dateIso', 'time24', 'eventType',
+                         'categoryId', 'categoryName', 'colorHex', 'notes',
+                         'contactName', 'contactPhone', 'whatsappTemplate',
+                         'whatsappReminderEnabled', 'reminderDaysBefore',
+                         'recurringYearly', 'isCompleted', 'syncedToGoogleCalendar',
+                         'originYear', 'updatedAt'
+                       ]);
+
+      allow delete: if isOwner(userId) && isValidId(userId) && isValidId(eventId);
+    }
+
+    match /users/{userId}/categories/{categoryId} {
+      allow get: if isOwner(userId) && isValidId(userId) && isValidId(categoryId);
+      allow list: if isOwner(userId);
+
+      allow create: if isOwner(userId) &&
+                       isValidId(userId) &&
+                       isValidId(categoryId) &&
+                       incoming().keys().hasAll([
+                         'userId', 'name', 'colorHex', 'iconName', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'name', 'colorHex', 'iconName', 'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidEventCategory(incoming());
+
+      allow update: if isOwner(userId) &&
+                       isValidId(userId) &&
+                       isValidId(categoryId) &&
+                       isValidEventCategory(incoming()) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'name', 'colorHex', 'iconName', 'updatedAt'
+                       ]);
+
+      allow delete: if isOwner(userId) && isValidId(userId) && isValidId(categoryId);
+    }
+
+    match /users/{userId}/templates/{templateId} {
+      allow get: if isOwner(userId) && isValidId(userId) && isValidId(templateId);
+      allow list: if isOwner(userId);
+
+      allow create: if isOwner(userId) &&
+                       isValidId(userId) &&
+                       isValidId(templateId) &&
+                       incoming().keys().hasAll([
+                         'userId', 'title', 'eventType', 'messageBody', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'title', 'eventType', 'messageBody', 'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidMessageTemplate(incoming());
+
+      allow update: if isOwner(userId) &&
+                       isValidId(userId) &&
+                       isValidId(templateId) &&
+                       isValidMessageTemplate(incoming()) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'title', 'eventType', 'messageBody', 'updatedAt'
+                       ]);
+
+      allow delete: if isOwner(userId) && isValidId(userId) && isValidId(templateId);
+    }
+  }
+}

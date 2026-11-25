@@ -1,0 +1,213 @@
+{
+  "entities": {
+    "CalendarEvent": {
+      "title": "CalendarEvent",
+      "description": "A user-created event, birthday, anniversary, or daily task stored in Cloud Firestore.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "UID of the authenticated Google user who owns this event."
+        },
+        "title": {
+          "type": "string",
+          "description": "Title of the event, birthday, anniversary, or task."
+        },
+        "dateIso": {
+          "type": "string",
+          "description": "Date in YYYY-MM-DD ISO format."
+        },
+        "time24": {
+          "type": "string",
+          "description": "Time in 24-hour HH:mm format."
+        },
+        "eventType": {
+          "type": "string",
+          "enum": ["BIRTHDAY", "ANNIVERSARY", "EVENT", "TASK"],
+          "description": "Type of entry for visual icon cues and reminders."
+        },
+        "categoryId": {
+          "type": "string",
+          "description": "Identifier of the color-coded category."
+        },
+        "categoryName": {
+          "type": "string",
+          "description": "Display name of the category."
+        },
+        "colorHex": {
+          "type": "string",
+          "description": "Hex color code for the category badge."
+        },
+        "notes": {
+          "type": "string",
+          "description": "Additional notes or description for the event."
+        },
+        "contactName": {
+          "type": "string",
+          "description": "Name of the celebrant or contact for WhatsApp wishes."
+        },
+        "contactPhone": {
+          "type": "string",
+          "description": "Phone number for direct WhatsApp message/reminder dispatch."
+        },
+        "whatsappTemplate": {
+          "type": "string",
+          "description": "Custom WhatsApp message template associated with this event."
+        },
+        "whatsappReminderEnabled": {
+          "type": "boolean",
+          "description": "Whether WhatsApp reminder/wish shortcut is enabled."
+        },
+        "reminderDaysBefore": {
+          "type": "integer",
+          "description": "Number of days before the event to trigger push notification (0 = same day)."
+        },
+        "recurringYearly": {
+          "type": "boolean",
+          "description": "Whether this event repeats annually (true for birthdays/anniversaries)."
+        },
+        "isCompleted": {
+          "type": "boolean",
+          "description": "Completion state for daily tasks or checklists."
+        },
+        "syncedToGoogleCalendar": {
+          "type": "boolean",
+          "description": "Whether this event has been synced to the device Google Calendar."
+        },
+        "originYear": {
+          "type": "integer",
+          "description": "Birth year or anniversary start year (0 if unspecified)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when created (FieldValue.serverTimestamp())."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when last updated (FieldValue.serverTimestamp())."
+        }
+      },
+      "required": [
+        "userId",
+        "title",
+        "dateIso",
+        "time24",
+        "eventType",
+        "categoryId",
+        "categoryName",
+        "colorHex",
+        "notes",
+        "contactName",
+        "contactPhone",
+        "whatsappTemplate",
+        "whatsappReminderEnabled",
+        "reminderDaysBefore",
+        "recurringYearly",
+        "isCompleted",
+        "syncedToGoogleCalendar",
+        "originYear",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "EventCategory": {
+      "title": "EventCategory",
+      "description": "A custom color-coded category defined by the user.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "UID of the authenticated owner."
+        },
+        "name": {
+          "type": "string",
+          "description": "Category display name."
+        },
+        "colorHex": {
+          "type": "string",
+          "description": "Hex color string such as #FF6B6B."
+        },
+        "iconName": {
+          "type": "string",
+          "description": "Icon identifier for the category."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Creation server timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Update server timestamp."
+        }
+      },
+      "required": [
+        "userId",
+        "name",
+        "colorHex",
+        "iconName",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "MessageTemplate": {
+      "title": "MessageTemplate",
+      "description": "A reusable WhatsApp greeting template for birthdays, anniversaries, and events.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "UID of the authenticated owner."
+        },
+        "title": {
+          "type": "string",
+          "description": "Template title."
+        },
+        "eventType": {
+          "type": "string",
+          "enum": ["BIRTHDAY", "ANNIVERSARY", "EVENT", "TASK"],
+          "description": "Event type this template targets."
+        },
+        "messageBody": {
+          "type": "string",
+          "description": "Template text supporting {name} and {event} placeholders."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Creation server timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Update server timestamp."
+        }
+      },
+      "required": [
+        "userId",
+        "title",
+        "eventType",
+        "messageBody",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}/events/{eventId}": {
+      "schema": { "$ref": "#/entities/CalendarEvent" },
+      "description": "User-scoped events, birthdays, anniversaries, and daily tasks."
+    },
+    "/users/{userId}/categories/{categoryId}": {
+      "schema": { "$ref": "#/entities/EventCategory" },
+      "description": "User-scoped custom color-coded categories."
+    },
+    "/users/{userId}/templates/{templateId}": {
+      "schema": { "$ref": "#/entities/MessageTemplate" },
+      "description": "User-scoped custom WhatsApp message templates."
+    }
+  }
+}
