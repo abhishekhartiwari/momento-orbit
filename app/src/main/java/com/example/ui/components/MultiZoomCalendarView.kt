@@ -356,14 +356,21 @@ fun MultiZoomCalendarSection(
                 CalendarZoomMode.YEAR_12 -> Year12MonthsGrid(
                     year = currentYearMonth.year,
                     events = events,
-                    onMonthClick = onSelectMonthAndExpand
+                    onMonthClick = onSelectMonthAndExpand,
+                    onDateClickAndExpand = { date ->
+                        onSelectDate(date, false)
+                        onSelectMonthAndExpand(YearMonth.from(date))
+                    }
                 )
                 CalendarZoomMode.QUARTER_4 -> Quarter4MonthsGrid(
                     startYearMonth = currentYearMonth,
                     selectedDate = selectedDate,
                     events = events,
                     onMonthClick = onSelectMonthAndExpand,
-                    onDateClick = { date -> onSelectDate(date, false) }
+                    onDateClick = { date ->
+                        onSelectDate(date, false)
+                        onSelectMonthAndExpand(YearMonth.from(date))
+                    }
                 )
                 CalendarZoomMode.MONTH_1 -> SingleMonthExpandedView(
                     yearMonth = currentYearMonth,
@@ -412,7 +419,8 @@ fun MultiZoomCalendarSection(
 private fun Year12MonthsGrid(
     year: Int,
     events: List<CalendarEvent>,
-    onMonthClick: (YearMonth) -> Unit
+    onMonthClick: (YearMonth) -> Unit,
+    onDateClickAndExpand: (LocalDate) -> Unit
 ) {
     Column(
         modifier = Modifier
@@ -420,12 +428,19 @@ private fun Year12MonthsGrid(
             .padding(horizontal = 12.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        Text(
-            text = "Tap any month below to expand its full calendar, daily tasks & scheduled events",
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(horizontal = 4.dp)
-        )
+        Surface(
+            shape = RoundedCornerShape(12.dp),
+            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text(
+                text = "Tap any month or date below to expand its full calendar, daily tasks & scheduled events",
+                style = MaterialTheme.typography.bodySmall,
+                fontWeight = FontWeight.Medium,
+                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+            )
+        }
 
         for (row in 0 until 4) {
             Row(
@@ -440,6 +455,7 @@ private fun Year12MonthsGrid(
                         yearMonth = ym,
                         monthEvents = monthEvents,
                         compact = true,
+                        onDateClick = { clickedDate -> onDateClickAndExpand(clickedDate) },
                         modifier = Modifier
                             .weight(1f)
                             .testTag("month_card_$monthNum"),
@@ -465,12 +481,19 @@ private fun Quarter4MonthsGrid(
             .padding(horizontal = 12.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        Text(
-            text = "4-Month Planner • Tap a month header to expand to 1M view or tap any date",
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(horizontal = 4.dp)
-        )
+        Surface(
+            shape = RoundedCornerShape(12.dp),
+            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text(
+                text = "4-Month Planner • Tap any month or date below to expand to 1M view & daily tasks",
+                style = MaterialTheme.typography.bodySmall,
+                fontWeight = FontWeight.Medium,
+                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+            )
+        }
 
         for (row in 0 until 2) {
             Row(
@@ -513,9 +536,8 @@ private fun MiniMonthCard(
     val hasAnniv = monthEvents.any { it.eventType == EventType.ANNIVERSARY.name }
 
     Card(
+        onClick = onClick,
         modifier = modifier
-            .clip(RoundedCornerShape(18.dp))
-            .clickable { onClick() }
             .then(
                 if (isCurrentMonth) {
                     Modifier.border(1.5.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(18.dp))
@@ -599,8 +621,12 @@ private fun MiniMonthCard(
                                             else -> Color.Transparent
                                         }
                                     )
-                                    .clickable(enabled = !compact && onDateClick != null) {
-                                        onDateClick?.invoke(date)
+                                    .clickable {
+                                        if (onDateClick != null) {
+                                            onDateClick(date)
+                                        } else {
+                                            onClick()
+                                        }
                                     },
                                 contentAlignment = Alignment.Center
                             ) {

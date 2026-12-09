@@ -4,16 +4,40 @@ import android.util.Log
 import com.example.data.model.EventType
 import com.example.data.model.ParsedNaturalLanguageEvent
 import com.google.firebase.Firebase
+import com.google.firebase.ai.GenerativeModel
 import com.google.firebase.ai.ai
+import com.google.firebase.ai.type.QuotaExceededException
+import com.google.firebase.ai.type.RequestTimeoutException
 import com.google.firebase.ai.type.Schema
+import com.google.firebase.ai.type.ServerException
+import com.google.firebase.ai.type.ThinkingLevel
 import com.google.firebase.ai.type.generationConfig
+import com.google.firebase.ai.type.thinkingConfig
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withTimeout
 import org.json.JSONObject
 import java.time.LocalDate
 
 private const val TAG = "VoiceAiParser"
+private const val PRIMARY_TIMEOUT_MS = 25_000L
+private const val FALLBACK_TIMEOUT_MS = 35_000L
+
+private val TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:429|503|504)\\b")
+private val NON_TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:400|401|403)\\b")
+private val TRANSIENT_SERVER_ERROR_PHRASES = listOf(
+    "unavailable",
+    "overloaded",
+    "high demand",
+    "resource exhausted",
+    "resource_exhausted",
+    "quota",
+    "rate limit",
+    "too many requests",
+    "deadline exceeded"
+)
 
 class VoiceAiParser {
 
@@ -37,18 +61,84 @@ class VoiceAiParser {
         )
     )
 
-    private val structuredParserModel by lazy {
+    private fun structuredConfig(level: ThinkingLevel) = generationConfig {
+        responseMimeType = "application/json"
+        responseSchema = eventExtractionSchema
+        maxOutputTokens = 4096
+        thinkingConfig = thinkingConfig {
+            thinkingLevel = level
+        }
+    }
+
+    private fun textConfig(level: ThinkingLevel) = generationConfig {
+        maxOutputTokens = 2048
+        thinkingConfig = thinkingConfig {
+            thinkingLevel = level
+        }
+    }
+
+    private val primaryStructuredModel by lazy {
         Firebase.ai.generativeModel(
-            modelName = "gemini-3.8-flash",
-            generationConfig = generationConfig {
-                responseMimeType = "application/json"
-                responseSchema = eventExtractionSchema
-            }
+            modelName = "gemini-4-hydrogen",
+            generationConfig = structuredConfig(ThinkingLevel.LOW)
         )
     }
 
-    private val wishGeneratorModel by lazy {
-        Firebase.ai.generativeModel("gemini-3.8-flash")
+    private val fallbackStructuredModel by lazy {
+        Firebase.ai.generativeModel(
+            modelName = "gemini-3.5-flash-lite",
+            generationConfig = structuredConfig(ThinkingLevel.MINIMAL)
+        )
+    }
+
+    private val primaryWishModel by lazy {
+        Firebase.ai.generativeModel(
+            modelName = "gemini-4-hydrogen",
+            generationConfig = textConfig(ThinkingLevel.LOW)
+        )
+    }
+
+    private val fallbackWishModel by lazy {
+        Firebase.ai.generativeModel(
+            modelName = "gemini-3.5-flash-lite",
+            generationConfig = textConfig(ThinkingLevel.MINIMAL)
+        )
+    }
+
+    private fun isTransientAiFailure(e: Exception): Boolean {
+        if (e is RequestTimeoutException || e is QuotaExceededException) {
+            return true
+        }
+        if (e is ServerException) {
+            val message = e.message.orEmpty().lowercase()
+            if ("app check" in message || NON_TRANSIENT_HTTP_STATUS_REGEX.containsMatchIn(message)) {
+                return false
+            }
+            return TRANSIENT_HTTP_STATUS_REGEX.containsMatchIn(message) ||
+                TRANSIENT_SERVER_ERROR_PHRASES.any { phrase -> phrase in message }
+        }
+        return false
+    }
+
+    private suspend fun <T> runWithFallback(
+        primary: GenerativeModel,
+        fallback: GenerativeModel,
+        block: suspend (GenerativeModel) -> T
+    ): T {
+        try {
+            return withTimeout(PRIMARY_TIMEOUT_MS) { block(primary) }
+        } catch (e: TimeoutCancellationException) {
+            currentCoroutineContext().ensureActive()
+            Log.w(TAG, "Primary model timed out after ${PRIMARY_TIMEOUT_MS}ms; falling back", e)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (!isTransientAiFailure(e)) {
+                throw e
+            }
+            Log.w(TAG, "Primary model hit transient error; falling back", e)
+        }
+        return withTimeout(FALLBACK_TIMEOUT_MS) { block(fallback) }
     }
 
     suspend fun parseNaturalLanguageToEvent(
@@ -70,23 +160,42 @@ class VoiceAiParser {
                 - Craft a warm, ready-to-send WhatsApp greeting message in whatsappTemplate.
             """.trimIndent()
 
-            val response = withTimeout(60_000L) {
-                structuredParserModel.generateContent(prompt)
+            val jsonText = runWithFallback(
+                primary = primaryStructuredModel,
+                fallback = fallbackStructuredModel
+            ) { model ->
+                val buffer = StringBuilder()
+                model.generateContentStream(prompt).collect { chunk ->
+                    buffer.append(chunk.text.orEmpty())
+                }
+                buffer.toString()
             }
-            val jsonText = response.text ?: throw IllegalStateException("AI returned an empty response.")
-            val json = JSONObject(jsonText)
 
+            if (jsonText.isBlank()) {
+                return Result.failure(IllegalStateException("AI returned an empty response."))
+            }
+
+            val json = JSONObject(jsonText)
             val typeStr = json.optString("eventType", "EVENT")
             val eventType = EventType.fromString(typeStr)
+            val rawDate = json.optString("dateIso", referenceDate.toString()).trim()
+            val safeDateIso = if (Regex("^[0-9]{4}-[0-9]{2}-[0-9]{2}$").matches(rawDate)) {
+                rawDate
+            } else {
+                referenceDate.toString()
+            }
+            val rawTime = json.optString("time24", "09:00").trim().take(5)
+            val safeTime24 = if (Regex("^[0-9]{2}:[0-9]{2}$").matches(rawTime)) rawTime else "09:00"
+
             val parsed = ParsedNaturalLanguageEvent(
-                title = json.optString("title", utterance.take(40)),
+                title = json.optString("title", utterance.take(40)).ifBlank { utterance.take(40) },
                 eventType = eventType,
-                dateIso = json.optString("dateIso", referenceDate.toString()),
-                time24 = json.optString("time24", "09:00").take(5),
+                dateIso = safeDateIso,
+                time24 = safeTime24,
                 contactName = json.optString("contactName", ""),
                 contactPhone = json.optString("contactPhone", ""),
-                categoryName = json.optString("categoryName", eventType.label),
-                colorHex = json.optString("colorHex", eventType.defaultColorHex),
+                categoryName = json.optString("categoryName", eventType.label).ifBlank { eventType.label },
+                colorHex = json.optString("colorHex", eventType.defaultColorHex).ifBlank { eventType.defaultColorHex },
                 notes = json.optString("notes", ""),
                 whatsappTemplate = json.optString(
                     "whatsappTemplate",
@@ -96,12 +205,12 @@ class VoiceAiParser {
                     "recurringYearly",
                     eventType == EventType.BIRTHDAY || eventType == EventType.ANNIVERSARY
                 ),
-                originYear = json.optInt("originYear", 0)
+                originYear = json.optInt("originYear", 0).coerceIn(0, 3000)
             )
             Result.success(parsed)
         } catch (e: TimeoutCancellationException) {
             Log.e(TAG, "Voice AI parsing timed out", e)
-            Result.failure(Exception("AI natural language parsing timed out after 60 seconds. Please try again."))
+            Result.failure(Exception("AI natural language parsing timed out. Please try again."))
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -125,18 +234,25 @@ class VoiceAiParser {
                 Output ONLY the message text ready to paste into WhatsApp.
             """.trimIndent()
 
-            val response = withTimeout(60_000L) {
-                wishGeneratorModel.generateContent(prompt)
-            }
-            val text = response.text?.trim()
-            if (!text.isNullOrBlank()) {
-                Result.success(text)
+            val fullText = runWithFallback(
+                primary = primaryWishModel,
+                fallback = fallbackWishModel
+            ) { model ->
+                val buffer = StringBuilder()
+                model.generateContentStream(prompt).collect { chunk ->
+                    buffer.append(chunk.text.orEmpty())
+                }
+                buffer.toString()
+            }.trim()
+
+            if (fullText.isNotBlank()) {
+                Result.success(fullText)
             } else {
                 Result.failure(Exception("Model returned an empty wish message."))
             }
         } catch (e: TimeoutCancellationException) {
             Log.e(TAG, "WhatsApp wish generation timed out", e)
-            Result.failure(Exception("Wish generation timed out after 60 seconds."))
+            Result.failure(Exception("Wish generation timed out. Please try again."))
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {

@@ -923,20 +923,65 @@ fun VoiceAiEntrySheet(
     val context = LocalContext.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var spokenOrTypedText by remember { mutableStateOf("") }
-    var micStatusHint by remember { mutableStateOf("Tap the microphone to speak or select a sample voice phrase below.") }
+    var isListeningLive by remember { mutableStateOf(false) }
+    var autoSaveAfterParse by remember { mutableStateOf(false) }
+    var micStatusHint by remember { mutableStateOf("Tap the microphone to speak, or type / pick a phrase below.") }
+
+    // If user clicked "Speak & Save Now" or "Quick Save", automatically save once AI finishes parsing
+    androidx.compose.runtime.LaunchedEffect(voiceAiState, autoSaveAfterParse) {
+        if (autoSaveAfterParse && voiceAiState is VoiceAiState.Parsed) {
+            autoSaveAfterParse = false
+            val p = voiceAiState.result
+            val newEvent = CalendarEvent(
+                title = p.title,
+                dateIso = p.dateIso,
+                time24 = p.time24,
+                eventType = p.eventType.name,
+                categoryId = "cat_${p.eventType.name.lowercase()}",
+                categoryName = p.categoryName,
+                colorHex = p.colorHex,
+                notes = p.notes,
+                contactName = p.contactName,
+                contactPhone = p.contactPhone,
+                whatsappTemplate = p.whatsappTemplate,
+                whatsappReminderEnabled = true,
+                reminderDaysBefore = 1L,
+                recurringYearly = p.recurringYearly,
+                originYear = p.originYear.toLong()
+            )
+            onConfirmParsedEvent(newEvent)
+        }
+    }
 
     val speechRecognizerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartActivityForResult()
     ) { result ->
+        isListeningLive = false
         if (result.resultCode == Activity.RESULT_OK) {
             val matches = result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
             val best = matches?.firstOrNull().orEmpty()
             if (best.isNotBlank()) {
                 spokenOrTypedText = best
+                micStatusHint = "Heard: \"$best\" — extracting event..."
                 onParseUtterance(best)
             }
         } else {
-            micStatusHint = "Voice capture closed. You can also type or tap any natural language phrase below!"
+            micStatusHint = "Voice dialog closed. You can also type or tap a sample phrase below!"
+        }
+    }
+
+    fun startSpeechCapture() {
+        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+            putExtra(RecognizerIntent.EXTRA_PROMPT, "Say e.g. 'Add Mom's birthday on May 14 at 9 AM'")
+        }
+        try {
+            isListeningLive = true
+            speechRecognizerLauncher.launch(intent)
+        } catch (_: Exception) {
+            isListeningLive = false
+            micStatusHint = "No voice engine found on this emulator — tap a sample phrase or type below to save!"
         }
     }
 
@@ -944,17 +989,9 @@ fun VoiceAiEntrySheet(
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
         if (granted) {
-            val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-                putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                putExtra(RecognizerIntent.EXTRA_PROMPT, "Speak your birthday, anniversary, or event...")
-            }
-            try {
-                speechRecognizerLauncher.launch(intent)
-            } catch (_: Exception) {
-                micStatusHint = "Speech recognition service not available on this emulator; type or tap a preset below."
-            }
+            startSpeechCapture()
         } else {
-            micStatusHint = "Microphone permission was declined. You can type your natural language command below!"
+            micStatusHint = "Microphone permission was declined. You can type your command below!"
         }
     }
 
@@ -998,7 +1035,13 @@ fun VoiceAiEntrySheet(
                 modifier = Modifier
                     .size(78.dp)
                     .clip(CircleShape)
-                    .background(MaterialTheme.colorScheme.primaryContainer)
+                    .background(
+                        if (isListeningLive) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.primaryContainer
+                        }
+                    )
                     .border(2.dp, MaterialTheme.colorScheme.primary, CircleShape)
                     .clickable {
                         val hasPerm = ContextCompat.checkSelfPermission(
@@ -1006,21 +1049,7 @@ fun VoiceAiEntrySheet(
                             Manifest.permission.RECORD_AUDIO
                         ) == PackageManager.PERMISSION_GRANTED
                         if (hasPerm) {
-                            val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-                                putExtra(
-                                    RecognizerIntent.EXTRA_LANGUAGE_MODEL,
-                                    RecognizerIntent.LANGUAGE_MODEL_FREE_FORM
-                                )
-                                putExtra(
-                                    RecognizerIntent.EXTRA_PROMPT,
-                                    "Say e.g. 'Add Mom's birthday on May 14 at 9 AM'"
-                                )
-                            }
-                            try {
-                                speechRecognizerLauncher.launch(intent)
-                            } catch (_: Exception) {
-                                micStatusHint = "Speech service unavailable on emulator; use quick voice presets or type below."
-                            }
+                            startSpeechCapture()
                         } else {
                             recordAudioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
                         }
@@ -1031,7 +1060,11 @@ fun VoiceAiEntrySheet(
                 Icon(
                     imageVector = Icons.Default.Mic,
                     contentDescription = "Tap to Speak",
-                    tint = MaterialTheme.colorScheme.primary,
+                    tint = if (isListeningLive) {
+                        MaterialTheme.colorScheme.onPrimary
+                    } else {
+                        MaterialTheme.colorScheme.primary
+                    },
                     modifier = Modifier.size(38.dp)
                 )
             }
@@ -1043,7 +1076,7 @@ fun VoiceAiEntrySheet(
             )
 
             Text(
-                text = "Try a sample spoken phrase:",
+                text = "Tap a sample spoken phrase (or speak/type your own):",
                 style = MaterialTheme.typography.labelLarge,
                 modifier = Modifier.align(Alignment.Start)
             )
@@ -1060,6 +1093,7 @@ fun VoiceAiEntrySheet(
                     AssistChip(
                         onClick = {
                             spokenOrTypedText = sample
+                            autoSaveAfterParse = false
                             onParseUtterance(sample)
                         },
                         label = { Text(sample, style = MaterialTheme.typography.labelSmall) }
@@ -1078,16 +1112,62 @@ fun VoiceAiEntrySheet(
                 minLines = 2
             )
 
-            Button(
-                onClick = { onParseUtterance(spokenOrTypedText) },
-                enabled = spokenOrTypedText.isNotBlank() && voiceAiState !is VoiceAiState.Parsing,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("parse_natural_language_button")
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Icon(Icons.Default.AutoAwesome, contentDescription = null)
-                Spacer(modifier = Modifier.width(8.dp))
-                Text("Extract Event with Gemini AI")
+                OutlinedButton(
+                    onClick = {
+                        autoSaveAfterParse = false
+                        onParseUtterance(spokenOrTypedText)
+                    },
+                    enabled = spokenOrTypedText.isNotBlank() && voiceAiState !is VoiceAiState.Parsing,
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("parse_natural_language_button")
+                ) {
+                    Icon(Icons.Default.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Preview AI")
+                }
+
+                Button(
+                    onClick = {
+                        if (voiceAiState is VoiceAiState.Parsed && voiceAiState.rawText == spokenOrTypedText) {
+                            val p = voiceAiState.result
+                            onConfirmParsedEvent(
+                                CalendarEvent(
+                                    title = p.title,
+                                    dateIso = p.dateIso,
+                                    time24 = p.time24,
+                                    eventType = p.eventType.name,
+                                    categoryId = "cat_${p.eventType.name.lowercase()}",
+                                    categoryName = p.categoryName,
+                                    colorHex = p.colorHex,
+                                    notes = p.notes,
+                                    contactName = p.contactName,
+                                    contactPhone = p.contactPhone,
+                                    whatsappTemplate = p.whatsappTemplate,
+                                    whatsappReminderEnabled = true,
+                                    reminderDaysBefore = 1L,
+                                    recurringYearly = p.recurringYearly,
+                                    originYear = p.originYear.toLong()
+                                )
+                            )
+                        } else {
+                            autoSaveAfterParse = true
+                            onParseUtterance(spokenOrTypedText)
+                        }
+                    },
+                    enabled = spokenOrTypedText.isNotBlank() && voiceAiState !is VoiceAiState.Parsing,
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("direct_save_voice_event_button")
+                ) {
+                    Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Extract & Save")
+                }
             }
 
             when (voiceAiState) {
