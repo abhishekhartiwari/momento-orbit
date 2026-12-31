@@ -4,6 +4,7 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -14,10 +15,11 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -31,16 +33,15 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Cake
 import androidx.compose.material.icons.filled.CalendarMonth
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.Event
-import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.NotificationsActive
-import androidx.compose.material.icons.filled.Pinch
 import androidx.compose.material.icons.filled.RadioButtonUnchecked
+import androidx.compose.material.icons.filled.Repeat
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Today
 import androidx.compose.material.icons.filled.ZoomIn
 import androidx.compose.material.icons.filled.ZoomOut
@@ -51,7 +52,6 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -66,8 +66,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -77,16 +79,19 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.model.CalendarEvent
 import com.example.data.model.CalendarZoomMode
-import com.example.data.model.DefaultCatalog
 import com.example.data.model.EventCategory
 import com.example.data.model.EventType
+import com.example.data.model.computeDaysUntilNextOccurrence
+import com.example.data.model.computeMilestoneLabel
+import com.example.data.model.computeNextOccurrenceDate
+import com.example.data.model.filterUpcomingEvents
 import com.example.ui.theme.ChampagneGold
 import com.example.ui.theme.CoralBirthday
 import com.example.ui.theme.MintEvent
 import com.example.ui.theme.VioletTask
 import com.example.ui.theme.WhatsAppGreen
 import com.example.ui.theme.parseColorHex
-import java.time.DayOfWeek
+import com.example.util.WhatsAppHelper
 import java.time.LocalDate
 import java.time.YearMonth
 import java.time.format.DateTimeFormatter
@@ -115,6 +120,7 @@ fun MultiZoomCalendarSection(
     currentYearMonth: YearMonth,
     selectedDate: LocalDate,
     events: List<CalendarEvent>,
+    totalEventsCount: Int = events.size,
     categories: List<EventCategory>,
     selectedCategoryFilter: String?,
     onSelectCategoryFilter: (String?) -> Unit,
@@ -134,6 +140,12 @@ fun MultiZoomCalendarSection(
     onSeedSampleData: () -> Unit
 ) {
     var cumulativeZoom by remember { mutableFloatStateOf(1f) }
+    val nextCelebration = remember(events) {
+        val upcoming = filterUpcomingEvents(events)
+        upcoming.firstOrNull {
+            it.eventType == EventType.BIRTHDAY.name || it.eventType == EventType.ANNIVERSARY.name
+        } ?: upcoming.firstOrNull()
+    }
 
     Column(
         modifier = Modifier
@@ -162,13 +174,31 @@ fun MultiZoomCalendarSection(
                 }
             }
     ) {
-        // 1. Google Material 3 Compact Segmented View Switcher (12M • 4M • 1M • Day)
+        // 0. Hero "Next Up" Celebration Countdown Card
+        if (nextCelebration != null && zoomMode != CalendarZoomMode.DAY_DETAIL) {
+            NextCelebrationHeroCard(
+                event = nextCelebration,
+                onSendWish = { onSendWhatsAppWish(nextCelebration) },
+                onClick = {
+                    val target = computeNextOccurrenceDate(
+                        nextCelebration.dateIso,
+                        nextCelebration.recurringYearly
+                    ) ?: LocalDate.now()
+                    onSelectDate(target, true)
+                },
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
+            )
+            Spacer(modifier = Modifier.height(6.dp))
+        }
+
+        // 1. Sleek Segmented Zoom Switcher (12M • 4M • 1M • Day)
         Surface(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp, vertical = 4.dp),
             shape = RoundedCornerShape(999.dp),
-            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f))
         ) {
             Row(
                 modifier = Modifier
@@ -180,7 +210,7 @@ fun MultiZoomCalendarSection(
                 IconButton(
                     onClick = { onStepZoom(false) },
                     modifier = Modifier
-                        .size(32.dp)
+                        .size(34.dp)
                         .testTag("zoom_out_button")
                 ) {
                     Icon(
@@ -204,7 +234,8 @@ fun MultiZoomCalendarSection(
                         } else {
                             Color.Transparent
                         },
-                        shape = RoundedCornerShape(999.dp)
+                        shape = RoundedCornerShape(999.dp),
+                        shadowElevation = if (isSelected) 3.dp else 0.dp
                     ) {
                         Row(
                             modifier = Modifier.padding(vertical = 8.dp, horizontal = 6.dp),
@@ -229,7 +260,7 @@ fun MultiZoomCalendarSection(
                 IconButton(
                     onClick = { onStepZoom(true) },
                     modifier = Modifier
-                        .size(32.dp)
+                        .size(34.dp)
                         .testTag("zoom_in_button")
                 ) {
                     Icon(
@@ -242,7 +273,7 @@ fun MultiZoomCalendarSection(
             }
         }
 
-        // 2. Color-Coded Category Filter Strip
+        // 2. Color-Coded Category Filter Strip (with true totalEventsCount)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -254,7 +285,8 @@ fun MultiZoomCalendarSection(
             FilterChip(
                 selected = selectedCategoryFilter == null,
                 onClick = { onSelectCategoryFilter(null) },
-                label = { Text("All (${events.size})") },
+                label = { Text("All ($totalEventsCount)", maxLines = 1) },
+                shape = RoundedCornerShape(999.dp),
                 modifier = Modifier.testTag("filter_chip_all")
             )
             categories.forEach { cat ->
@@ -263,17 +295,19 @@ fun MultiZoomCalendarSection(
                 FilterChip(
                     selected = isSelected,
                     onClick = { onSelectCategoryFilter(cat.id) },
-                    label = { Text(cat.name) },
+                    label = { Text(cat.name, maxLines = 1) },
+                    shape = RoundedCornerShape(999.dp),
                     leadingIcon = {
                         Box(
                             modifier = Modifier
-                                .size(10.dp)
+                                .size(9.dp)
                                 .clip(CircleShape)
                                 .background(catColor)
                         )
                     },
                     colors = FilterChipDefaults.filterChipColors(
-                        selectedContainerColor = catColor.copy(alpha = 0.25f)
+                        selectedContainerColor = catColor.copy(alpha = 0.22f),
+                        selectedLabelColor = MaterialTheme.colorScheme.onSurface
                     )
                 )
             }
@@ -283,7 +317,7 @@ fun MultiZoomCalendarSection(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 6.dp),
+                .padding(horizontal = 12.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
@@ -299,7 +333,7 @@ fun MultiZoomCalendarSection(
                 }
 
                 val headerTitle = when (zoomMode) {
-                    CalendarZoomMode.YEAR_12 -> "${currentYearMonth.year} • 12 Months"
+                    CalendarZoomMode.YEAR_12 -> "${currentYearMonth.year}"
                     CalendarZoomMode.QUARTER_4 -> {
                         val endYm = currentYearMonth.plusMonths(3)
                         "${currentYearMonth.month.getDisplayName(TextStyle.SHORT, Locale.getDefault())} – ${
@@ -314,12 +348,21 @@ fun MultiZoomCalendarSection(
                     }
                 }
 
-                Text(
-                    text = headerTitle,
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onBackground
-                )
+                Column {
+                    Text(
+                        text = headerTitle,
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onBackground
+                    )
+                    if (zoomMode == CalendarZoomMode.YEAR_12) {
+                        Text(
+                            text = "12-month overview · pinch to zoom",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
 
                 IconButton(
                     onClick = { onNavigatePeriod(true) },
@@ -334,14 +377,20 @@ fun MultiZoomCalendarSection(
 
             AssistChip(
                 onClick = onJumpToToday,
-                label = { Text("Today") },
+                label = { Text("Today", fontWeight = FontWeight.SemiBold) },
                 leadingIcon = {
                     Icon(
                         imageVector = Icons.Default.Today,
                         contentDescription = null,
-                        modifier = Modifier.size(16.dp)
+                        modifier = Modifier.size(16.dp),
+                        tint = MaterialTheme.colorScheme.primary
                     )
                 },
+                shape = RoundedCornerShape(999.dp),
+                colors = AssistChipDefaults.assistChipColors(
+                    containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+                ),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                 modifier = Modifier.testTag("jump_today_button")
             )
         }
@@ -396,11 +445,11 @@ fun MultiZoomCalendarSection(
 
         // 5. Daily Tasks & Scheduled Events Detail Section under 1M / 4M / 12M
         if (zoomMode != CalendarZoomMode.DAY_DETAIL) {
-            Spacer(modifier = Modifier.height(12.dp))
+            Spacer(modifier = Modifier.height(14.dp))
             DailyExpandedTasksAndEventsSection(
                 selectedDate = selectedDate,
                 dayEvents = eventsMatchingDate(events, selectedDate),
-                allEventsEmpty = events.isEmpty(),
+                allEventsEmpty = totalEventsCount == 0,
                 onZoomToDay = { onSelectDate(selectedDate, true) },
                 onAddEventForDate = { onAddEventForDate(selectedDate) },
                 onEditEvent = onEditEvent,
@@ -416,6 +465,143 @@ fun MultiZoomCalendarSection(
 }
 
 @Composable
+private fun NextCelebrationHeroCard(
+    event: CalendarEvent,
+    onSendWish: () -> Unit,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val accent = parseColorHex(event.colorHex)
+    val daysUntil = computeDaysUntilNextOccurrence(event.dateIso, event.recurringYearly)
+    val nextDate = computeNextOccurrenceDate(event.dateIso, event.recurringYearly)
+    val milestone = nextDate?.let { computeMilestoneLabel(event, it.year) }
+    val countdownText = when (daysUntil) {
+        0L -> "TODAY"
+        1L -> "TOMORROW"
+        in 2L..3650L -> "IN $daysUntil DAYS"
+        else -> event.dateIso
+    }
+    val emoji = when (EventType.fromString(event.eventType)) {
+        EventType.BIRTHDAY -> "🎂"
+        EventType.ANNIVERSARY -> "💍"
+        EventType.TASK -> "✅"
+        EventType.EVENT -> "📅"
+    }
+
+    Surface(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(22.dp))
+            .clickable { onClick() },
+        shape = RoundedCornerShape(22.dp),
+        border = BorderStroke(1.dp, accent.copy(alpha = 0.35f)),
+        color = Color.Transparent
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(
+                    Brush.horizontalGradient(
+                        colors = listOf(
+                            accent.copy(alpha = 0.18f),
+                            MaterialTheme.colorScheme.surfaceContainerLow
+                        )
+                    )
+                )
+                .padding(horizontal = 14.dp, vertical = 12.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(46.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(accent.copy(alpha = 0.22f))
+                        .border(1.dp, accent.copy(alpha = 0.45f), RoundedCornerShape(14.dp)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(text = emoji, fontSize = 22.sp)
+                }
+
+                Column(modifier = Modifier.weight(1f)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = accent.copy(alpha = 0.22f)
+                        ) {
+                            Text(
+                                text = countdownText,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = accent,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                            )
+                        }
+                        if (milestone != null) {
+                            Text(
+                                text = milestone,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = ChampagneGold,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+                    Text(
+                        text = event.title,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(top = 3.dp)
+                    )
+                    Text(
+                        text = nextDate?.format(DateTimeFormatter.ofPattern("EEE, MMM d"))?.let {
+                            "$it · ${event.time24}"
+                        } ?: event.dateIso,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = WhatsAppGreen.copy(alpha = 0.2f),
+                    border = BorderStroke(1.dp, WhatsAppGreen.copy(alpha = 0.45f)),
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(999.dp))
+                        .clickable { onSendWish() }
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.Send,
+                            contentDescription = "Send WhatsApp Wish",
+                            tint = WhatsAppGreen,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Text(
+                            text = "Wish",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = WhatsAppGreen
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun Year12MonthsGrid(
     year: Int,
     events: List<CalendarEvent>,
@@ -426,19 +612,21 @@ private fun Year12MonthsGrid(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
+        verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         Surface(
             shape = RoundedCornerShape(12.dp),
-            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
+            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.4f),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.2f)),
             modifier = Modifier.fillMaxWidth()
         ) {
             Text(
-                text = "Tap any month or date below to expand its full calendar, daily tasks & scheduled events",
+                text = "Tap any month or date to expand its full calendar & daily schedule",
                 style = MaterialTheme.typography.bodySmall,
                 fontWeight = FontWeight.Medium,
                 color = MaterialTheme.colorScheme.onPrimaryContainer,
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                textAlign = TextAlign.Center,
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
             )
         }
 
@@ -483,15 +671,17 @@ private fun Quarter4MonthsGrid(
     ) {
         Surface(
             shape = RoundedCornerShape(12.dp),
-            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
+            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.4f),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.2f)),
             modifier = Modifier.fillMaxWidth()
         ) {
             Text(
-                text = "4-Month Planner • Tap any month or date below to expand to 1M view & daily tasks",
+                text = "4-Month Planner · Tap any month or date to jump to 1M view",
                 style = MaterialTheme.typography.bodySmall,
                 fontWeight = FontWeight.Medium,
                 color = MaterialTheme.colorScheme.onPrimaryContainer,
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                textAlign = TextAlign.Center,
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
             )
         }
 
@@ -532,24 +722,26 @@ private fun MiniMonthCard(
     onClick: () -> Unit
 ) {
     val isCurrentMonth = yearMonth == YearMonth.now()
+    val today = LocalDate.now()
     val hasBirthday = monthEvents.any { it.eventType == EventType.BIRTHDAY.name }
     val hasAnniv = monthEvents.any { it.eventType == EventType.ANNIVERSARY.name }
 
     Card(
         onClick = onClick,
-        modifier = modifier
-            .then(
-                if (isCurrentMonth) {
-                    Modifier.border(1.5.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(18.dp))
-                } else {
-                    Modifier
-                }
-            ),
+        modifier = modifier,
         shape = RoundedCornerShape(18.dp),
+        border = BorderStroke(
+            width = if (isCurrentMonth) 1.5.dp else 1.dp,
+            color = if (isCurrentMonth) {
+                MaterialTheme.colorScheme.primary
+            } else {
+                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
+            }
+        ),
         colors = CardDefaults.cardColors(
             containerColor = MaterialTheme.colorScheme.surface
         ),
-        elevation = CardDefaults.cardElevation(defaultElevation = 3.dp)
+        elevation = CardDefaults.cardElevation(defaultElevation = if (isCurrentMonth) 4.dp else 1.dp)
     ) {
         Column(modifier = Modifier.padding(if (compact) 8.dp else 12.dp)) {
             Row(
@@ -562,15 +754,15 @@ private fun MiniMonthCard(
                         if (compact) TextStyle.SHORT else TextStyle.FULL,
                         Locale.getDefault()
                     ),
-                    style = if (compact) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleLarge,
+                    style = if (compact) MaterialTheme.typography.titleSmall else MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
                     color = if (isCurrentMonth) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
                 )
 
                 if (monthEvents.isNotEmpty()) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        if (hasBirthday) Text("🎂", fontSize = if (compact) 10.sp else 12.sp)
-                        if (hasAnniv) Text("💍", fontSize = if (compact) 10.sp else 12.sp)
+                        if (hasBirthday) Text("🎂", fontSize = if (compact) 9.sp else 11.sp)
+                        if (hasAnniv) Text("💍", fontSize = if (compact) 9.sp else 11.sp)
                         Spacer(modifier = Modifier.width(2.dp))
                         Surface(
                             shape = CircleShape,
@@ -579,7 +771,7 @@ private fun MiniMonthCard(
                             Text(
                                 text = monthEvents.size.toString(),
                                 style = MaterialTheme.typography.labelSmall,
-                                fontSize = 10.sp,
+                                fontSize = 9.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = MaterialTheme.colorScheme.onPrimaryContainer,
                                 modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
@@ -589,7 +781,7 @@ private fun MiniMonthCard(
                 }
             }
 
-            Spacer(modifier = Modifier.height(6.dp))
+            Spacer(modifier = Modifier.height(if (compact) 4.dp else 6.dp))
 
             val firstDayOfWeek = yearMonth.atDay(1).dayOfWeek.value % 7 // Sun = 0
             val daysInMonth = yearMonth.lengthOfMonth()
@@ -608,6 +800,7 @@ private fun MiniMonthCard(
                             val date = yearMonth.atDay(dayNum)
                             val dayEvs = eventsMatchingDate(monthEvents, date)
                             val isSelected = selectedDate == date
+                            val isToday = date == today
                             val firstColor = dayEvs.firstOrNull()?.let { parseColorHex(it.colorHex) }
 
                             Box(
@@ -617,8 +810,15 @@ private fun MiniMonthCard(
                                     .background(
                                         when {
                                             isSelected -> MaterialTheme.colorScheme.primary
-                                            firstColor != null -> firstColor.copy(alpha = 0.28f)
+                                            firstColor != null -> firstColor.copy(alpha = 0.25f)
                                             else -> Color.Transparent
+                                        }
+                                    )
+                                    .then(
+                                        if (isToday && !isSelected) {
+                                            Modifier.border(1.dp, MaterialTheme.colorScheme.secondary, CircleShape)
+                                        } else {
+                                            Modifier
                                         }
                                     )
                                     .clickable {
@@ -632,12 +832,13 @@ private fun MiniMonthCard(
                             ) {
                                 Text(
                                     text = dayNum.toString(),
-                                    fontSize = if (compact) 8.sp else 10.sp,
-                                    fontWeight = if (dayEvs.isNotEmpty() || isSelected) FontWeight.Bold else FontWeight.Normal,
+                                    fontSize = if (compact) 7.5.sp else 10.sp,
+                                    fontWeight = if (dayEvs.isNotEmpty() || isSelected || isToday) FontWeight.Bold else FontWeight.Normal,
                                     color = when {
                                         isSelected -> MaterialTheme.colorScheme.onPrimary
                                         firstColor != null -> firstColor
-                                        else -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.8f)
+                                        isToday -> MaterialTheme.colorScheme.secondary
+                                        else -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.78f)
                                     }
                                 )
                             }
@@ -660,15 +861,16 @@ private fun SingleMonthExpandedView(
     onZoomIntoDate: (LocalDate) -> Unit
 ) {
     val today = LocalDate.now()
-    val daysOfWeek = listOf("Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat")
+    val daysOfWeek = listOf("S", "M", "T", "W", "T", "F", "S")
 
     Card(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp),
         shape = RoundedCornerShape(24.dp),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        elevation = CardDefaults.cardElevation(defaultElevation = 4.dp)
+        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
     ) {
         Column(modifier = Modifier.padding(12.dp)) {
             Row(
@@ -678,9 +880,10 @@ private fun SingleMonthExpandedView(
                 daysOfWeek.forEachIndexed { index, label ->
                     Text(
                         text = label,
-                        style = MaterialTheme.typography.labelLarge,
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
                         color = if (index == 0 || index == 6) {
-                            CoralBirthday
+                            CoralBirthday.copy(alpha = 0.85f)
                         } else {
                             MaterialTheme.colorScheme.onSurfaceVariant
                         },
@@ -701,7 +904,7 @@ private fun SingleMonthExpandedView(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(vertical = 2.dp),
+                        .padding(vertical = 2.5.dp),
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     for (col in 0 until 7) {
@@ -720,8 +923,8 @@ private fun SingleMonthExpandedView(
                                 isToday = isToday,
                                 modifier = Modifier
                                     .weight(1f)
-                                    .aspectRatio(0.78f)
-                                    .testTag("calendar_day_${date}"),
+                                    .aspectRatio(0.8f)
+                                    .testTag("calendar_day_$date"),
                                 onClick = {
                                     if (isSelected) {
                                         onZoomIntoDate(date)
@@ -734,27 +937,33 @@ private fun SingleMonthExpandedView(
                             Spacer(
                                 modifier = Modifier
                                     .weight(1f)
-                                    .aspectRatio(0.78f)
+                                    .aspectRatio(0.8f)
                             )
                         }
                     }
                 }
             }
 
-            Spacer(modifier = Modifier.height(8.dp))
+            Spacer(modifier = Modifier.height(10.dp))
 
             // Legend row for visual cue icons under dates
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 4.dp),
-                horizontalArrangement = Arrangement.SpaceEvenly,
-                verticalAlignment = Alignment.CenterVertically
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                modifier = Modifier.fillMaxWidth()
             ) {
-                LegendItem("🎂", "Birthday", CoralBirthday)
-                LegendItem("💍", "Anniversary", ChampagneGold)
-                LegendItem("📅", "Event", MintEvent)
-                LegendItem("✅", "Task", VioletTask)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 8.dp, vertical = 7.dp),
+                    horizontalArrangement = Arrangement.SpaceEvenly,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    LegendItem("🎂", "Birthday", CoralBirthday)
+                    LegendItem("💍", "Anniv", ChampagneGold)
+                    LegendItem("📅", "Event", MintEvent)
+                    LegendItem("✅", "Task", VioletTask)
+                }
             }
         }
     }
@@ -778,26 +987,27 @@ private fun MonthDayCell(
                 when {
                     isSelected -> MaterialTheme.colorScheme.primaryContainer
                     isToday -> MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.45f)
-                    dayEvents.isNotEmpty() -> (primaryCategoryColor ?: MintEvent).copy(alpha = 0.12f)
-                    else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.25f)
+                    dayEvents.isNotEmpty() -> (primaryCategoryColor ?: MintEvent).copy(alpha = 0.13f)
+                    else -> MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.5f)
                 }
             )
             .then(
                 if (isSelected) {
-                    Modifier.border(2.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(14.dp))
+                    Modifier.border(1.8.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(14.dp))
                 } else if (isToday) {
-                    Modifier.border(1.dp, MaterialTheme.colorScheme.secondary, RoundedCornerShape(14.dp))
+                    Modifier.border(1.2.dp, MaterialTheme.colorScheme.secondary, RoundedCornerShape(14.dp))
                 } else {
                     Modifier
                 }
             )
             .clickable { onClick() }
-            .padding(vertical = 4.dp, horizontal = 2.dp),
+            .padding(vertical = 5.dp, horizontal = 2.dp),
         contentAlignment = Alignment.TopCenter
     ) {
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.SpaceBetween
+            verticalArrangement = Arrangement.SpaceBetween,
+            modifier = Modifier.fillMaxHeight()
         ) {
             Text(
                 text = date.dayOfMonth.toString(),
@@ -810,7 +1020,6 @@ private fun MonthDayCell(
                 }
             )
 
-            // Personalized small icons (🎂, 💍, 📅, ✅) & color-coded category bar under the date!
             if (dayEvents.isNotEmpty()) {
                 val iconsText = dayEvents.take(2).joinToString("") { ev ->
                     when (ev.eventType) {
@@ -822,8 +1031,8 @@ private fun MonthDayCell(
                 }
                 Text(
                     text = iconsText,
-                    fontSize = 11.sp,
-                    lineHeight = 12.sp,
+                    fontSize = 10.sp,
+                    lineHeight = 11.sp,
                     textAlign = TextAlign.Center
                 )
 
@@ -848,8 +1057,8 @@ private fun MonthDayCell(
 @Composable
 private fun LegendItem(emoji: String, label: String, color: Color) {
     Row(verticalAlignment = Alignment.CenterVertically) {
-        Text(text = emoji, fontSize = 12.sp)
-        Spacer(modifier = Modifier.width(4.dp))
+        Text(text = emoji, fontSize = 11.sp)
+        Spacer(modifier = Modifier.width(3.dp))
         Text(
             text = label,
             style = MaterialTheme.typography.labelSmall,
@@ -872,13 +1081,15 @@ private fun DayZoomDetailedView(
     onTestPushNotification: (CalendarEvent) -> Unit,
     onBackToMonth: () -> Unit
 ) {
+    val isToday = date == LocalDate.now()
     Card(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp),
         shape = RoundedCornerShape(24.dp),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        elevation = CardDefaults.cardElevation(defaultElevation = 4.dp)
+        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
     ) {
         Column(modifier = Modifier.padding(16.dp)) {
             Row(
@@ -886,67 +1097,158 @@ private fun DayZoomDetailedView(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column {
+                Column(modifier = Modifier.weight(1f)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = "DAY TIMELINE",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary,
+                            fontWeight = FontWeight.Bold
+                        )
+                        if (isToday) {
+                            Surface(
+                                shape = RoundedCornerShape(6.dp),
+                                color = MaterialTheme.colorScheme.secondaryContainer
+                            ) {
+                                Text(
+                                    text = "TODAY",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                                )
+                            }
+                        }
+                    }
                     Text(
-                        text = "ZOOMED DAY TIMELINE",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.primary,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Text(
-                        text = date.format(DateTimeFormatter.ofPattern("EEEE, MMMM d, yyyy")),
+                        text = date.format(DateTimeFormatter.ofPattern("EEEE, MMM d, yyyy")),
                         style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.Bold
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(top = 2.dp)
                     )
                 }
-                OutlinedButton(onClick = onBackToMonth) {
+                OutlinedButton(
+                    onClick = onBackToMonth,
+                    shape = RoundedCornerShape(999.dp)
+                ) {
                     Icon(
                         imageVector = Icons.Default.CalendarMonth,
                         contentDescription = null,
                         modifier = Modifier.size(16.dp)
                     )
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text("1M View")
+                    Text("1M")
                 }
             }
 
-            Spacer(modifier = Modifier.height(12.dp))
+            Spacer(modifier = Modifier.height(14.dp))
 
             if (events.isEmpty()) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(vertical = 24.dp),
+                        .padding(vertical = 28.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    Text("✨", fontSize = 32.sp)
-                    Spacer(modifier = Modifier.height(8.dp))
+                    Box(
+                        modifier = Modifier
+                            .size(56.dp)
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text("✨", fontSize = 26.sp)
+                    }
+                    Spacer(modifier = Modifier.height(10.dp))
                     Text(
-                        text = "No birthdays, anniversaries, or tasks scheduled on this date.",
+                        text = "Wide open day",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = "No birthdays, anniversaries, or tasks scheduled yet.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        textAlign = TextAlign.Center
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.padding(top = 2.dp)
                     )
-                    Spacer(modifier = Modifier.height(12.dp))
-                    Button(onClick = onAddEventForDate) {
+                    Spacer(modifier = Modifier.height(14.dp))
+                    Button(
+                        onClick = onAddEventForDate,
+                        shape = RoundedCornerShape(999.dp)
+                    ) {
                         Icon(Icons.Default.Add, contentDescription = null)
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text("Schedule on ${date.format(DateTimeFormatter.ofPattern("MMM d"))}")
+                        Text("Add on ${date.format(DateTimeFormatter.ofPattern("MMM d"))}")
                     }
                 }
             } else {
+                val sorted = events.sortedBy { it.time24 }
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    events.forEach { ev ->
-                        DetailedEventCard(
-                            event = ev,
-                            selectedYear = date.year,
-                            onEdit = { onEditEvent(ev) },
-                            onDelete = { onDeleteEvent(ev.id) },
-                            onToggleCompleted = { onToggleTaskCompleted(ev) },
-                            onSendWhatsAppWish = { onSendWhatsAppWish(ev) },
-                            onSendWhatsAppReminder = { onSendWhatsAppReminder(ev) },
-                            onTestPush = { onTestPushNotification(ev) }
-                        )
+                    sorted.forEachIndexed { idx, ev ->
+                        val dotColor = parseColorHex(ev.colorHex)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(IntrinsicSize.Min),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            // Vertical time rail
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                modifier = Modifier.width(46.dp)
+                            ) {
+                                Text(
+                                    text = ev.time24,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Spacer(modifier = Modifier.height(4.dp))
+                                Box(
+                                    modifier = Modifier
+                                        .size(10.dp)
+                                        .clip(CircleShape)
+                                        .background(dotColor)
+                                )
+                                if (idx < sorted.lastIndex) {
+                                    Box(
+                                        modifier = Modifier
+                                            .width(2.dp)
+                                            .weight(1f)
+                                            .padding(top = 4.dp)
+                                            .background(dotColor.copy(alpha = 0.25f))
+                                    )
+                                }
+                            }
+
+                            Box(modifier = Modifier.weight(1f)) {
+                                DetailedEventCard(
+                                    event = ev,
+                                    selectedYear = date.year,
+                                    onEdit = { onEditEvent(ev) },
+                                    onDelete = { onDeleteEvent(ev.id) },
+                                    onToggleCompleted = { onToggleTaskCompleted(ev) },
+                                    onSendWhatsAppWish = { onSendWhatsAppWish(ev) },
+                                    onSendWhatsAppReminder = { onSendWhatsAppReminder(ev) },
+                                    onTestPush = { onTestPushNotification(ev) }
+                                )
+                            }
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(4.dp))
+                    OutlinedButton(
+                        onClick = onAddEventForDate,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Schedule another item for ${date.format(DateTimeFormatter.ofPattern("MMM d"))}")
                     }
                 }
             }
@@ -986,8 +1288,8 @@ private fun DailyExpandedTasksAndEventsSection(
                     fontWeight = FontWeight.Bold
                 )
                 Text(
-                    text = if (dayEvents.isEmpty()) "No items scheduled" else "${dayEvents.size} scheduled item(s)",
-                    style = MaterialTheme.typography.labelMedium,
+                    text = if (dayEvents.isEmpty()) "No items scheduled" else "${dayEvents.size} scheduled",
+                    style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
@@ -995,7 +1297,8 @@ private fun DailyExpandedTasksAndEventsSection(
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 AssistChip(
                     onClick = onZoomToDay,
-                    label = { Text("Day View") },
+                    label = { Text("Timeline") },
+                    shape = RoundedCornerShape(999.dp),
                     leadingIcon = {
                         Icon(
                             imageVector = Icons.Default.ZoomIn,
@@ -1006,7 +1309,8 @@ private fun DailyExpandedTasksAndEventsSection(
                 )
                 AssistChip(
                     onClick = onAddEventForDate,
-                    label = { Text("+ Add") }
+                    label = { Text("+ Add") },
+                    shape = RoundedCornerShape(999.dp)
                 )
             }
         }
@@ -1014,17 +1318,16 @@ private fun DailyExpandedTasksAndEventsSection(
         Spacer(modifier = Modifier.height(8.dp))
 
         if (dayEvents.isEmpty()) {
-            Card(
+            Surface(
                 modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(18.dp),
-                colors = CardDefaults.cardColors(
-                    containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)
-                )
+                shape = RoundedCornerShape(20.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
             ) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(16.dp),
+                        .padding(18.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     Text(
@@ -1033,16 +1336,17 @@ private fun DailyExpandedTasksAndEventsSection(
                         fontWeight = FontWeight.SemiBold
                     )
                     Text(
-                        text = "Tap + Add or 🎙️ Speak to add a birthday, anniversary, or daily task.",
+                        text = "Tap + Add or Speak to schedule a birthday, anniversary, or daily task.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         textAlign = TextAlign.Center,
                         modifier = Modifier.padding(top = 4.dp)
                     )
                     if (allEventsEmpty) {
-                        Spacer(modifier = Modifier.height(10.dp))
-                        OutlinedButton(
+                        Spacer(modifier = Modifier.height(12.dp))
+                        Button(
                             onClick = onSeedSampleData,
+                            shape = RoundedCornerShape(999.dp),
                             modifier = Modifier.testTag("seed_sample_events_button")
                         ) {
                             Text("✨ Load Starter Birthdays & Anniversaries")
@@ -1051,8 +1355,8 @@ private fun DailyExpandedTasksAndEventsSection(
                 }
             }
         } else {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                dayEvents.forEach { ev ->
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                dayEvents.sortedBy { it.time24 }.forEach { ev ->
                     DetailedEventCard(
                         event = ev,
                         selectedYear = selectedDate.year,
@@ -1081,184 +1385,299 @@ fun DetailedEventCard(
     onSendWhatsAppReminder: () -> Unit,
     onTestPush: () -> Unit
 ) {
+    val context = LocalContext.current
     val badgeColor = parseColorHex(event.colorHex)
     val typeEnum = EventType.fromString(event.eventType)
+    val isCelebration = typeEnum == EventType.BIRTHDAY || typeEnum == EventType.ANNIVERSARY
     val typeEmoji = when (typeEnum) {
         EventType.BIRTHDAY -> "🎂"
         EventType.ANNIVERSARY -> "💍"
         EventType.TASK -> "✅"
         EventType.EVENT -> "📅"
     }
-
-    val milestoneBadge = if (event.originYear > 0 && selectedYear > event.originYear) {
-        val years = selectedYear - event.originYear
-        when (typeEnum) {
-            EventType.BIRTHDAY -> "Turns $years"
-            EventType.ANNIVERSARY -> "$years Yrs"
-            else -> "$years Yrs"
-        }
-    } else null
+    val milestoneBadge = computeMilestoneLabel(event, selectedYear)
 
     Card(
         modifier = Modifier
             .fillMaxWidth()
             .testTag("event_card_${event.id}"),
-        shape = RoundedCornerShape(18.dp),
+        shape = RoundedCornerShape(20.dp),
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (event.isCompleted) {
+                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+            } else {
+                badgeColor.copy(alpha = 0.28f)
+            }
+        ),
         colors = CardDefaults.cardColors(
             containerColor = MaterialTheme.colorScheme.surface
         ),
         elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
     ) {
-        Column(modifier = Modifier.padding(12.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically
+        Row(modifier = Modifier.height(IntrinsicSize.Min)) {
+            // Left color accent rail
+            Box(
+                modifier = Modifier
+                    .width(4.dp)
+                    .fillMaxHeight()
+                    .background(if (event.isCompleted) MintEvent.copy(alpha = 0.5f) else badgeColor)
+            )
+
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(horizontal = 12.dp, vertical = 12.dp)
             ) {
-                IconButton(
-                    onClick = onToggleCompleted,
-                    modifier = Modifier.size(34.dp)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(
-                        imageVector = if (event.isCompleted) {
-                            Icons.Default.CheckCircle
-                        } else {
-                            Icons.Default.RadioButtonUnchecked
-                        },
-                        contentDescription = "Mark Completed",
-                        tint = if (event.isCompleted) MintEvent else badgeColor
-                    )
-                }
+                    // Celebration medallion vs interactive task checkbox
+                    if (isCelebration) {
+                        Box(
+                            modifier = Modifier
+                                .size(38.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(badgeColor.copy(alpha = 0.16f))
+                                .clickable { onToggleCompleted() },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(text = typeEmoji, fontSize = 18.sp)
+                            if (event.isCompleted) {
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.BottomEnd)
+                                        .size(15.dp)
+                                        .clip(CircleShape)
+                                        .background(MintEvent),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Check,
+                                        contentDescription = "Wished",
+                                        tint = Color.Black,
+                                        modifier = Modifier.size(10.dp)
+                                    )
+                                }
+                            }
+                        }
+                    } else {
+                        IconButton(
+                            onClick = onToggleCompleted,
+                            modifier = Modifier.size(38.dp)
+                        ) {
+                            Icon(
+                                imageVector = if (event.isCompleted) {
+                                    Icons.Default.CheckCircle
+                                } else {
+                                    Icons.Default.RadioButtonUnchecked
+                                },
+                                contentDescription = "Mark Completed",
+                                tint = if (event.isCompleted) MintEvent else badgeColor,
+                                modifier = Modifier.size(24.dp)
+                            )
+                        }
+                    }
 
-                Spacer(modifier = Modifier.width(6.dp))
+                    Spacer(modifier = Modifier.width(10.dp))
 
-                Column(modifier = Modifier.weight(1f)) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Text(text = typeEmoji, fontSize = 15.sp)
+                    Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = event.title,
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.SemiBold,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
-                            textDecoration = if (event.isCompleted) TextDecoration.LineThrough else TextDecoration.None
+                            textDecoration = if (!isCelebration && event.isCompleted) {
+                                TextDecoration.LineThrough
+                            } else {
+                                TextDecoration.None
+                            },
+                            color = if (!isCelebration && event.isCompleted) {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            } else {
+                                MaterialTheme.colorScheme.onSurface
+                            }
                         )
+
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier.padding(top = 3.dp)
+                        ) {
+                            Surface(
+                                color = badgeColor.copy(alpha = 0.16f),
+                                shape = RoundedCornerShape(6.dp)
+                            ) {
+                                Text(
+                                    text = event.categoryName,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = badgeColor,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                )
+                            }
+
+                            Text(
+                                text = event.time24,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+
+                            if (milestoneBadge != null) {
+                                Text(
+                                    text = "· $milestoneBadge",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = ChampagneGold,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+
+                            if (event.recurringYearly) {
+                                Icon(
+                                    imageVector = Icons.Default.Repeat,
+                                    contentDescription = "Repeats yearly",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                                    modifier = Modifier.size(12.dp)
+                                )
+                            }
+                        }
                     }
 
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        modifier = Modifier.padding(top = 3.dp)
+                    // One-tap WhatsApp Wish pill
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = WhatsAppGreen.copy(alpha = 0.16f),
+                        border = BorderStroke(1.dp, WhatsAppGreen.copy(alpha = 0.35f)),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(999.dp))
+                            .clickable { onSendWhatsAppWish() }
                     ) {
-                        Surface(
-                            color = badgeColor.copy(alpha = 0.18f),
-                            shape = RoundedCornerShape(50)
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
-                            Text(
-                                text = event.categoryName,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = badgeColor,
-                                fontWeight = FontWeight.Bold,
-                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.Send,
+                                contentDescription = "Send WhatsApp Wish",
+                                tint = WhatsAppGreen,
+                                modifier = Modifier.size(12.dp)
                             )
-                        }
-
-                        Text(
-                            text = event.time24,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-
-                        if (milestoneBadge != null) {
                             Text(
-                                text = "• $milestoneBadge",
+                                text = if (isCelebration && event.isCompleted) "Wished" else "Wish",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = ChampagneGold,
-                                fontWeight = FontWeight.Bold
+                                fontWeight = FontWeight.Bold,
+                                color = WhatsAppGreen
                             )
                         }
                     }
                 }
 
-                // Primary Google-style pill action right on the row: Send WhatsApp Wish
-                Surface(
-                    shape = RoundedCornerShape(50),
-                    color = WhatsAppGreen.copy(alpha = 0.16f),
+                if (event.notes.isNotBlank()) {
+                    Text(
+                        text = event.notes,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(top = 8.dp, start = 48.dp)
+                    )
+                }
+
+                // Clean secondary action bar
+                Row(
                     modifier = Modifier
-                        .clip(RoundedCornerShape(50))
-                        .clickable { onSendWhatsAppWish() }
+                        .fillMaxWidth()
+                        .padding(top = 8.dp, start = 48.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.Send,
-                            contentDescription = "Send WhatsApp Wish",
-                            tint = WhatsAppGreen,
-                            modifier = Modifier.size(13.dp)
-                        )
-                        Text(
-                            text = "Wish",
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = WhatsAppGreen
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .clickable { onSendWhatsAppReminder() }
+                                .padding(vertical = 2.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.NotificationsActive,
+                                contentDescription = null,
+                                tint = ChampagneGold,
+                                modifier = Modifier.size(13.dp)
+                            )
+                            Spacer(modifier = Modifier.width(3.dp))
+                            Text(
+                                text = "Remind",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = ChampagneGold,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .clickable { onTestPush() }
+                                .padding(vertical = 2.dp)
+                        ) {
+                            Text(
+                                text = "Test Push",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = CoralBirthday,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .clickable {
+                                    WhatsAppHelper.shareText(
+                                        context = context,
+                                        title = event.title,
+                                        text = "${event.title} (${event.categoryName})\nDate: ${event.dateIso} at ${event.time24}" +
+                                            (if (event.notes.isNotBlank()) "\nNotes: ${event.notes}" else "")
+                                    )
+                                }
+                                .padding(vertical = 2.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Share,
+                                contentDescription = "Share Event",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(13.dp)
+                            )
+                        }
+                    }
+
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        IconButton(onClick = onEdit, modifier = Modifier.size(34.dp)) {
+                            Icon(
+                                imageVector = Icons.Default.Edit,
+                                contentDescription = "Edit Event",
+                                modifier = Modifier.size(16.dp),
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        IconButton(onClick = onDelete, modifier = Modifier.size(34.dp)) {
+                            Icon(
+                                imageVector = Icons.Default.DeleteOutline,
+                                contentDescription = "Delete Event",
+                                tint = MaterialTheme.colorScheme.error.copy(alpha = 0.9f),
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
                     }
                 }
-
-                IconButton(onClick = onEdit, modifier = Modifier.size(32.dp)) {
-                    Icon(
-                        imageVector = Icons.Default.Edit,
-                        contentDescription = "Edit Event",
-                        modifier = Modifier.size(16.dp),
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-                IconButton(onClick = onDelete, modifier = Modifier.size(32.dp)) {
-                    Icon(
-                        imageVector = Icons.Default.DeleteOutline,
-                        contentDescription = "Delete Event",
-                        tint = MaterialTheme.colorScheme.error.copy(alpha = 0.85f),
-                        modifier = Modifier.size(16.dp)
-                    )
-                }
-            }
-
-            if (event.notes.isNotBlank()) {
-                Text(
-                    text = event.notes,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(top = 6.dp, start = 40.dp)
-                )
-            }
-
-            // Compact secondary reminder links
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 6.dp, start = 40.dp),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = "🔔 Remind on WhatsApp",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = ChampagneGold,
-                    fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.clickable { onSendWhatsAppReminder() }
-                )
-                Text(
-                    text = "📲 Test Push Alert",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = CoralBirthday,
-                    fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.clickable { onTestPush() }
-                )
             }
         }
     }

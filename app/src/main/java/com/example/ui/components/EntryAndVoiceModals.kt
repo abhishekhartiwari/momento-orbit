@@ -92,7 +92,7 @@ import com.example.ui.viewmodel.VoiceAiState
 import java.time.LocalDate
 
 val CategoryPaletteHexes = listOf(
-    "#FF6B6B", "#FFD166", "#4ECDC4", "#60A5FA", "#F472B6", "#A78BFA", "#34D399", "#FB923C"
+    "#FF6B7A", "#FFD166", "#3FD6C6", "#60A5FA", "#F472B6", "#B398FF", "#34D399", "#FB923C"
 )
 
 data class SavedContactEntry(
@@ -722,6 +722,23 @@ fun AddEditEventSheet(
                         )
                     }
 
+                    val originYearVal = originYearText.toLongOrNull() ?: 0L
+                    val currentYear = LocalDate.now().year
+                    if (originYearVal in 1900L until currentYear.toLong()) {
+                        val yrs = currentYear - originYearVal
+                        val hintText = when (eventType) {
+                            EventType.BIRTHDAY -> "Turns $yrs in $currentYear"
+                            EventType.ANNIVERSARY -> "$yrs year anniversary in $currentYear"
+                            else -> "$yrs years since $originYearVal"
+                        }
+                        Text(
+                            text = "Milestone preview: $hintText",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+
                     OutlinedTextField(
                         value = contactPhone,
                         onValueChange = { contactPhone = it },
@@ -851,6 +868,27 @@ fun AddEditEventSheet(
                                 shape = RoundedCornerShape(14.dp)
                             )
 
+                            if (whatsappTemplate.isNotBlank()) {
+                                val previewEvent = CalendarEvent(
+                                    title = title.ifBlank { "${contactName.ifBlank { "Friend" }}'s ${eventType.label}" },
+                                    dateIso = dateIso,
+                                    time24 = time24,
+                                    contactName = contactName
+                                )
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.25f),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text(
+                                        text = "Preview: \"${DefaultCatalog.formatTemplate(whatsappTemplate, previewEvent)}\"",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.padding(10.dp)
+                                    )
+                                }
+                            }
+
                             OutlinedTextField(
                                 value = notes,
                                 onValueChange = { notes = it },
@@ -915,6 +953,7 @@ fun AddEditEventSheet(
 @Composable
 fun VoiceAiEntrySheet(
     voiceAiState: VoiceAiState,
+    categories: List<EventCategory> = DefaultCatalog.builtInCategories,
     onDismiss: () -> Unit,
     onParseUtterance: (String) -> Unit,
     onConfirmParsedEvent: (CalendarEvent) -> Unit,
@@ -927,29 +966,36 @@ fun VoiceAiEntrySheet(
     var autoSaveAfterParse by remember { mutableStateOf(false) }
     var micStatusHint by remember { mutableStateOf("Tap the microphone to speak, or type / pick a phrase below.") }
 
-    // If user clicked "Speak & Save Now" or "Quick Save", automatically save once AI finishes parsing
+    fun buildCalendarEventFromParsed(p: com.example.data.model.ParsedNaturalLanguageEvent): CalendarEvent {
+        val resolvedCat = DefaultCatalog.resolveCategoryForType(
+            eventType = p.eventType,
+            categoryName = p.categoryName,
+            availableCategories = categories
+        )
+        return CalendarEvent(
+            title = p.title,
+            dateIso = p.dateIso,
+            time24 = p.time24,
+            eventType = p.eventType.name,
+            categoryId = resolvedCat.id.ifBlank { "cat_family" },
+            categoryName = p.categoryName.ifBlank { resolvedCat.name },
+            colorHex = p.colorHex.ifBlank { resolvedCat.colorHex },
+            notes = p.notes,
+            contactName = p.contactName,
+            contactPhone = p.contactPhone,
+            whatsappTemplate = p.whatsappTemplate,
+            whatsappReminderEnabled = true,
+            reminderDaysBefore = 1L,
+            recurringYearly = p.recurringYearly,
+            originYear = p.originYear.toLong()
+        )
+    }
+
+    // If user clicked "Extract & Save", automatically save once AI finishes parsing
     androidx.compose.runtime.LaunchedEffect(voiceAiState, autoSaveAfterParse) {
         if (autoSaveAfterParse && voiceAiState is VoiceAiState.Parsed) {
             autoSaveAfterParse = false
-            val p = voiceAiState.result
-            val newEvent = CalendarEvent(
-                title = p.title,
-                dateIso = p.dateIso,
-                time24 = p.time24,
-                eventType = p.eventType.name,
-                categoryId = "cat_${p.eventType.name.lowercase()}",
-                categoryName = p.categoryName,
-                colorHex = p.colorHex,
-                notes = p.notes,
-                contactName = p.contactName,
-                contactPhone = p.contactPhone,
-                whatsappTemplate = p.whatsappTemplate,
-                whatsappReminderEnabled = true,
-                reminderDaysBefore = 1L,
-                recurringYearly = p.recurringYearly,
-                originYear = p.originYear.toLong()
-            )
-            onConfirmParsedEvent(newEvent)
+            onConfirmParsedEvent(buildCalendarEventFromParsed(voiceAiState.result))
         }
     }
 
@@ -981,7 +1027,7 @@ fun VoiceAiEntrySheet(
             speechRecognizerLauncher.launch(intent)
         } catch (_: Exception) {
             isListeningLive = false
-            micStatusHint = "No voice engine found on this emulator — tap a sample phrase or type below to save!"
+            micStatusHint = "No voice engine found on this device — tap a sample phrase or type below!"
         }
     }
 
@@ -1021,7 +1067,7 @@ fun VoiceAiEntrySheet(
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
-                        text = "Voice & AI Natural Language Entry",
+                        text = "Voice & AI Entry",
                         style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.Bold
                     )
@@ -1033,7 +1079,7 @@ fun VoiceAiEntrySheet(
 
             Box(
                 modifier = Modifier
-                    .size(78.dp)
+                    .size(84.dp)
                     .clip(CircleShape)
                     .background(
                         if (isListeningLive) {
@@ -1076,7 +1122,7 @@ fun VoiceAiEntrySheet(
             )
 
             Text(
-                text = "Tap a sample spoken phrase (or speak/type your own):",
+                text = "Tap a sample phrase (or speak/type your own):",
                 style = MaterialTheme.typography.labelLarge,
                 modifier = Modifier.align(Alignment.Start)
             )
@@ -1109,7 +1155,8 @@ fun VoiceAiEntrySheet(
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("voice_natural_language_input"),
-                minLines = 2
+                minLines = 2,
+                shape = RoundedCornerShape(14.dp)
             )
 
             Row(
@@ -1122,6 +1169,7 @@ fun VoiceAiEntrySheet(
                         onParseUtterance(spokenOrTypedText)
                     },
                     enabled = spokenOrTypedText.isNotBlank() && voiceAiState !is VoiceAiState.Parsing,
+                    shape = RoundedCornerShape(14.dp),
                     modifier = Modifier
                         .weight(1f)
                         .testTag("parse_natural_language_button")
@@ -1134,32 +1182,14 @@ fun VoiceAiEntrySheet(
                 Button(
                     onClick = {
                         if (voiceAiState is VoiceAiState.Parsed && voiceAiState.rawText == spokenOrTypedText) {
-                            val p = voiceAiState.result
-                            onConfirmParsedEvent(
-                                CalendarEvent(
-                                    title = p.title,
-                                    dateIso = p.dateIso,
-                                    time24 = p.time24,
-                                    eventType = p.eventType.name,
-                                    categoryId = "cat_${p.eventType.name.lowercase()}",
-                                    categoryName = p.categoryName,
-                                    colorHex = p.colorHex,
-                                    notes = p.notes,
-                                    contactName = p.contactName,
-                                    contactPhone = p.contactPhone,
-                                    whatsappTemplate = p.whatsappTemplate,
-                                    whatsappReminderEnabled = true,
-                                    reminderDaysBefore = 1L,
-                                    recurringYearly = p.recurringYearly,
-                                    originYear = p.originYear.toLong()
-                                )
-                            )
+                            onConfirmParsedEvent(buildCalendarEventFromParsed(voiceAiState.result))
                         } else {
                             autoSaveAfterParse = true
                             onParseUtterance(spokenOrTypedText)
                         }
                     },
                     enabled = spokenOrTypedText.isNotBlank() && voiceAiState !is VoiceAiState.Parsing,
+                    shape = RoundedCornerShape(14.dp),
                     modifier = Modifier
                         .weight(1f)
                         .testTag("direct_save_voice_event_button")
@@ -1179,7 +1209,7 @@ fun VoiceAiEntrySheet(
                         modifier = Modifier.padding(12.dp)
                     ) {
                         CircularProgressIndicator(modifier = Modifier.size(22.dp))
-                        Text("Parsing natural language schedule & crafting WhatsApp wish...")
+                        Text("Parsing schedule & crafting WhatsApp wish...")
                     }
                 }
                 is VoiceAiState.Error -> {
@@ -1218,7 +1248,7 @@ fun VoiceAiEntrySheet(
                                 style = MaterialTheme.typography.titleLarge,
                                 fontWeight = FontWeight.Bold
                             )
-                            Text("📅 Date: ${p.dateIso} • ⏰ Time: ${p.time24}")
+                            Text("📅 Date: ${p.dateIso} · ⏰ Time: ${p.time24}")
                             Text("🏷️ Category: ${p.categoryName} (${p.colorHex})")
                             if (p.contactName.isNotBlank()) {
                                 Text("👤 Celebrant: ${p.contactName}")
@@ -1236,31 +1266,16 @@ fun VoiceAiEntrySheet(
                             ) {
                                 OutlinedButton(
                                     onClick = onResetVoiceState,
+                                    shape = RoundedCornerShape(14.dp),
                                     modifier = Modifier.weight(1f)
                                 ) {
                                     Text("Re-record")
                                 }
                                 Button(
                                     onClick = {
-                                        val newEvent = CalendarEvent(
-                                            title = p.title,
-                                            dateIso = p.dateIso,
-                                            time24 = p.time24,
-                                            eventType = p.eventType.name,
-                                            categoryId = "cat_${p.eventType.name.lowercase()}",
-                                            categoryName = p.categoryName,
-                                            colorHex = p.colorHex,
-                                            notes = p.notes,
-                                            contactName = p.contactName,
-                                            contactPhone = p.contactPhone,
-                                            whatsappTemplate = p.whatsappTemplate,
-                                            whatsappReminderEnabled = true,
-                                            reminderDaysBefore = 1L,
-                                            recurringYearly = p.recurringYearly,
-                                            originYear = p.originYear.toLong()
-                                        )
-                                        onConfirmParsedEvent(newEvent)
+                                        onConfirmParsedEvent(buildCalendarEventFromParsed(p))
                                     },
+                                    shape = RoundedCornerShape(14.dp),
                                     modifier = Modifier
                                         .weight(1f)
                                         .testTag("confirm_voice_event_button")

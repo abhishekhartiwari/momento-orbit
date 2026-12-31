@@ -137,6 +137,9 @@ class MomentoViewModel(
     private val _selectedCategoryFilter = MutableStateFlow<String?>(null)
     val selectedCategoryFilter: StateFlow<String?> = _selectedCategoryFilter.asStateFlow()
 
+    private val _searchQuery = MutableStateFlow("")
+    val searchQuery: StateFlow<String> = _searchQuery.asStateFlow()
+
     private val _voiceAiState = MutableStateFlow<VoiceAiState>(VoiceAiState.Idle)
     val voiceAiState: StateFlow<VoiceAiState> = _voiceAiState.asStateFlow()
 
@@ -145,6 +148,10 @@ class MomentoViewModel(
 
     private val _statusBanner = MutableStateFlow<String?>(null)
     val statusBanner: StateFlow<String?> = _statusBanner.asStateFlow()
+
+    val totalEventsCount: StateFlow<Int> = eventsState
+        .map { state -> (state as? UiState.Success)?.data?.size ?: 0 }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), 0)
 
     val filteredEventsFlow: StateFlow<List<CalendarEvent>> = combine(
         eventsState,
@@ -161,6 +168,29 @@ class MomentoViewModel(
             }
         }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+
+    val searchResultsFlow: StateFlow<List<CalendarEvent>> = combine(
+        eventsState,
+        _searchQuery
+    ) { state, query ->
+        val q = query.trim().lowercase()
+        val all = (state as? UiState.Success)?.data.orEmpty()
+        if (q.isEmpty()) {
+            emptyList()
+        } else {
+            all.filter {
+                it.title.lowercase().contains(q) ||
+                    it.contactName.lowercase().contains(q) ||
+                    it.categoryName.lowercase().contains(q) ||
+                    it.notes.lowercase().contains(q) ||
+                    it.dateIso.contains(q)
+            }
+        }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+
+    fun setSearchQuery(query: String) {
+        _searchQuery.value = query
+    }
 
     fun dismissBanner() {
         _statusBanner.value = null
@@ -267,7 +297,16 @@ class MomentoViewModel(
 
             result.onSuccess { savedId ->
                 val fullEvent = event.copy(id = savedId)
-                ReminderScheduler.scheduleReminderForEvent(context, fullEvent)
+                val prefs = userPreferences.value
+                if (prefs.pushNotificationsEnabled) {
+                    ReminderScheduler.scheduleReminderForEvent(
+                        context = context,
+                        event = fullEvent,
+                        includeWhatsAppAction = prefs.whatsappAutoRemind
+                    )
+                } else {
+                    ReminderScheduler.cancelReminderForEvent(context, savedId)
+                }
                 if (syncToGoogleCalendar) {
                     val calRes = CalendarSyncHelper.exportEventToDeviceCalendar(context, fullEvent)
                     if (calRes.isFailure) {
@@ -301,6 +340,7 @@ class MomentoViewModel(
     fun deleteEvent(context: Context, eventId: String) {
         viewModelScope.launch {
             repository.deleteEvent(eventId).onSuccess {
+                ReminderScheduler.cancelReminderForEvent(context, eventId)
                 refreshHomeWidget(context)
                 _statusBanner.value = "Event removed from Calendar & Cloud."
             }
@@ -423,7 +463,7 @@ class MomentoViewModel(
                     themePreferences.recordGoogleCalendarSyncTimestamp()
                     themePreferences.recordCloudSyncTimestamp()
                     refreshHomeWidget(context)
-                    _statusBanner.value = "Synced $added new events from Google Calendar to Momento Orbit!"
+                    _statusBanner.value = "Synced $added new events from Google Calendar to WishDay Calendar!"
                 }
             }.onFailure { err ->
                 _statusBanner.value = "Calendar sync note: ${err.localizedMessage}"
@@ -501,7 +541,7 @@ class MomentoViewModel(
                     eventType = EventType.BIRTHDAY.name,
                     categoryId = "cat_birthday",
                     categoryName = "Birthday",
-                    colorHex = "#FF6B6B",
+                    colorHex = "#FF6B7A",
                     notes = "Order Belgian chocolate cake & send morning WhatsApp wish",
                     contactName = "Priya Sharma",
                     contactPhone = "+15552345678",
@@ -555,7 +595,7 @@ class MomentoViewModel(
                     eventType = EventType.TASK.name,
                     categoryId = "cat_task",
                     categoryName = "Daily Task",
-                    colorHex = "#A78BFA",
+                    colorHex = "#B398FF",
                     notes = "Confirm courier tracking numbers for family",
                     contactName = "",
                     contactPhone = "",
@@ -577,8 +617,7 @@ class MomentoViewModel(
 
     fun refreshHomeWidget(context: Context) {
         val currentList = (eventsState.value as? UiState.Success)?.data.orEmpty()
-        val todayStr = LocalDate.now().toString()
-        val upcoming = currentList.filter { it.dateIso >= todayStr || it.recurringYearly }.take(3)
+        val upcoming = com.example.data.model.filterUpcomingEvents(currentList).take(3)
         MomentoAppWidgetProvider.pushEventsToWidget(context, upcoming.ifEmpty { currentList.take(3) })
     }
 

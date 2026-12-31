@@ -26,6 +26,7 @@ class EventReminderReceiver : BroadcastReceiver() {
         val whatsappMessage = intent.getStringExtra(EXTRA_WHATSAPP_MSG)
             ?: "Happy $eventType! Wishing you a wonderful day!"
         val notificationId = intent.getIntExtra(EXTRA_NOTIFICATION_ID, 1001)
+        val includeWhatsAppAction = intent.getBooleanExtra(EXTRA_INCLUDE_WHATSAPP_ACTION, true)
 
         ensureNotificationChannel(context)
 
@@ -73,23 +74,34 @@ class EventReminderReceiver : BroadcastReceiver() {
             else -> "📅 Event Reminder:"
         }
 
+        val contentText = if (includeWhatsAppAction) {
+            "Scheduled for $dateIso • Tap to send WhatsApp wish!"
+        } else {
+            "Scheduled for $dateIso"
+        }
+
+        val bigText = if (includeWhatsAppAction) {
+            "$emojiPrefix $title ($dateIso)\n💬 WhatsApp Wish ready: \"$whatsappMessage\""
+        } else {
+            "$emojiPrefix $title ($dateIso)"
+        }
+
         val builder = NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(R.mipmap.ic_launcher_round)
             .setContentTitle("$emojiPrefix $title")
-            .setContentText("Scheduled for $dateIso • Tap to send WhatsApp wish!")
-            .setStyle(
-                NotificationCompat.BigTextStyle().bigText(
-                    "$emojiPrefix $title ($dateIso)\n💬 WhatsApp Wish ready: \"$whatsappMessage\""
-                )
-            )
+            .setContentText(contentText)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(bigText))
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setAutoCancel(true)
             .setContentIntent(openPendingIntent)
-            .addAction(
+
+        if (includeWhatsAppAction) {
+            builder.addAction(
                 android.R.drawable.ic_menu_send,
                 "Send on WhatsApp",
                 whatsappPendingIntent
             )
+        }
 
         NotificationManagerCompat.from(context).notify(notificationId, builder.build())
     }
@@ -102,6 +114,7 @@ class EventReminderReceiver : BroadcastReceiver() {
         const val EXTRA_CONTACT_PHONE = "extra_contact_phone"
         const val EXTRA_WHATSAPP_MSG = "extra_whatsapp_msg"
         const val EXTRA_NOTIFICATION_ID = "extra_notification_id"
+        const val EXTRA_INCLUDE_WHATSAPP_ACTION = "extra_include_whatsapp_action"
 
         fun ensureNotificationChannel(context: Context) {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {

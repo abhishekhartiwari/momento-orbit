@@ -260,14 +260,14 @@ fun AuthScreen(
                 Card(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(200.dp),
+                        .height(220.dp),
                     shape = RoundedCornerShape(28.dp),
-                    elevation = CardDefaults.cardElevation(defaultElevation = 8.dp)
+                    elevation = CardDefaults.cardElevation(defaultElevation = 10.dp)
                 ) {
                     Box(modifier = Modifier.fillMaxSize()) {
                         Image(
                             painter = painterResource(id = R.drawable.img_hero_celebration_1794641319687),
-                            contentDescription = "Momento Orbit Celebration Banner",
+                            contentDescription = "WishDay Calendar Celebration Banner",
                             modifier = Modifier.fillMaxSize(),
                             contentScale = ContentScale.Crop
                         )
@@ -277,26 +277,47 @@ fun AuthScreen(
                                 .background(
                                     Brush.verticalGradient(
                                         colors = listOf(
-                                            Color.Transparent,
-                                            Color(0xCC0E1020)
+                                            Color(0x220A0D18),
+                                            Color(0xDD0A0D18)
                                         )
                                     )
                                 )
                         )
+                        Row(
+                            modifier = Modifier
+                                .align(Alignment.TopStart)
+                                .padding(16.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Image(
+                                painter = painterResource(id = R.drawable.wishday_calendar_logo_1795608301309),
+                                contentDescription = "WishDay Calendar Logo",
+                                modifier = Modifier
+                                    .size(34.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                            )
+                            Surface(
+                                shape = RoundedCornerShape(999.dp),
+                                color = Color(0x990A0D18)
+                            ) {
+                                Text(
+                                    text = "WISHDAY CALENDAR",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = ChampagneGold,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                )
+                            }
+                        }
                         Column(
                             modifier = Modifier
                                 .align(Alignment.BottomStart)
                                 .padding(18.dp)
                         ) {
                             Text(
-                                text = "WISHDAY CALENDAR",
-                                style = MaterialTheme.typography.labelLarge,
-                                color = ChampagneGold,
-                                fontWeight = FontWeight.Bold
-                            )
-                            Text(
-                                text = "Birthdays, Anniversaries & Daily Planner",
-                                style = MaterialTheme.typography.titleLarge,
+                                text = "Remember every moment that matters.",
+                                style = MaterialTheme.typography.headlineMedium,
                                 color = Color.White,
                                 fontWeight = FontWeight.Bold
                             )
@@ -304,7 +325,7 @@ fun AuthScreen(
                     }
                 }
 
-                Spacer(modifier = Modifier.height(20.dp))
+                Spacer(modifier = Modifier.height(22.dp))
 
                 Text(
                     text = stringResource(id = R.string.auth_subtitle),
@@ -313,21 +334,21 @@ fun AuthScreen(
                     textAlign = TextAlign.Center
                 )
 
-                Spacer(modifier = Modifier.height(20.dp))
+                Spacer(modifier = Modifier.height(22.dp))
 
                 FlowRow(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    FeaturePill(icon = Icons.Default.CalendarMonth, label = "12M • 4M • 1M Pinch Zoom", tint = ChampagneGold)
+                    FeaturePill(icon = Icons.Default.CalendarMonth, label = "12M · 4M · 1M Zoom", tint = ChampagneGold)
                     FeaturePill(icon = Icons.Default.Cake, label = "Birthdays & Anniversaries", tint = CoralBirthday)
-                    FeaturePill(icon = Icons.Default.Mic, label = "AI Voice Natural Entry", tint = MintEvent)
-                    FeaturePill(icon = Icons.Default.NotificationsActive, label = "WhatsApp Wishes & Alerts", tint = Color(0xFF25D366))
-                    FeaturePill(icon = Icons.Default.CloudDone, label = "Google Calendar & Cloud Backup", tint = Color(0xFFA78BFA))
+                    FeaturePill(icon = Icons.Default.Mic, label = "AI Voice Entry", tint = MintEvent)
+                    FeaturePill(icon = Icons.Default.NotificationsActive, label = "WhatsApp Wishes", tint = Color(0xFF25D366))
+                    FeaturePill(icon = Icons.Default.CloudDone, label = "Cloud & Calendar Sync", tint = Color(0xFFB398FF))
                 }
 
-                Spacer(modifier = Modifier.height(28.dp))
+                Spacer(modifier = Modifier.height(30.dp))
 
                 if (errorMessage != null) {
                     Card(
@@ -382,7 +403,7 @@ fun AuthScreen(
                 ) {
                     if (isLoading) {
                         CircularProgressIndicator(
-                            modifier = Modifier.size(24.dp),
+                            modifier = Modifier.size(22.dp),
                             color = MaterialTheme.colorScheme.onPrimary,
                             strokeWidth = 2.5.dp
                         )
@@ -402,6 +423,15 @@ fun AuthScreen(
                         )
                     }
                 }
+
+                Spacer(modifier = Modifier.height(14.dp))
+
+                Text(
+                    text = "Your events are stored privately under your Google account in Cloud Firestore.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f),
+                    textAlign = TextAlign.Center
+                )
             }
         }
     }
@@ -413,18 +443,19 @@ private fun FeaturePill(
     label: String,
     tint: Color
 ) {
-    AssistChip(
-        onClick = {},
-        label = {
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelLarge
-            )
-        },
-        leadingIcon = {
+    Surface(
+        shape = RoundedCornerShape(999.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = androidx.compose.foundation.BorderStroke(1.dp, tint.copy(alpha = 0.3f))
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
             Box(
                 modifier = Modifier
-                    .size(22.dp)
+                    .size(20.dp)
                     .clip(CircleShape)
                     .background(tint.copy(alpha = 0.2f)),
                 contentAlignment = Alignment.Center
@@ -433,13 +464,14 @@ private fun FeaturePill(
                     imageVector = icon,
                     contentDescription = null,
                     tint = tint,
-                    modifier = Modifier.size(14.dp)
+                    modifier = Modifier.size(12.dp)
                 )
             }
-        },
-        shape = RoundedCornerShape(50),
-        colors = AssistChipDefaults.assistChipColors(
-            containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f)
-        )
-    )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+        }
+    }
 }

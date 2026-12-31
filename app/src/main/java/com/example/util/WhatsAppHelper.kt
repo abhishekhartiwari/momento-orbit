@@ -61,7 +61,7 @@ object WhatsAppHelper {
             event
         )
         val reminderText = buildString {
-            appendLine("🔔 *Momento Orbit Reminder*")
+            appendLine("🔔 *WishDay Calendar Reminder*")
             appendLine("📌 *${event.title}* (${event.categoryName})")
             appendLine("📅 Date: ${event.dateIso} at ${event.time24}")
             if (event.originYear > 0) {
@@ -77,5 +77,21 @@ object WhatsAppHelper {
             append(formattedWish)
         }
         sendWhatsAppWish(context, event.contactPhone, reminderText)
+    }
+
+    fun shareText(context: Context, title: String, text: String) {
+        val sendIntent = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_SUBJECT, title)
+            putExtra(Intent.EXTRA_TEXT, text)
+        }
+        val chooser = Intent.createChooser(sendIntent, title).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        try {
+            context.startActivity(chooser)
+        } catch (_: Exception) {
+            // Safe no-op on minimal environments
+        }
     }
 }

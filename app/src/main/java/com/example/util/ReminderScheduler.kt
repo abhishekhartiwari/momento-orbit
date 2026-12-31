@@ -14,7 +14,11 @@ import java.time.ZoneId
 
 object ReminderScheduler {
 
-    fun scheduleReminderForEvent(context: Context, event: CalendarEvent) {
+    fun scheduleReminderForEvent(
+        context: Context,
+        event: CalendarEvent,
+        includeWhatsAppAction: Boolean = true
+    ) {
         EventReminderReceiver.ensureNotificationChannel(context)
         val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
 
@@ -36,6 +40,7 @@ object ReminderScheduler {
             putExtra(EventReminderReceiver.EXTRA_CONTACT_PHONE, event.contactPhone)
             putExtra(EventReminderReceiver.EXTRA_WHATSAPP_MSG, wishMessage)
             putExtra(EventReminderReceiver.EXTRA_NOTIFICATION_ID, notificationId)
+            putExtra(EventReminderReceiver.EXTRA_INCLUDE_WHATSAPP_ACTION, includeWhatsAppAction)
         }
 
         val pendingIntent = PendingIntent.getBroadcast(
@@ -56,7 +61,25 @@ object ReminderScheduler {
         }
     }
 
-    fun triggerInstantNotificationPreview(context: Context, event: CalendarEvent) {
+    fun cancelReminderForEvent(context: Context, eventIdOrTitle: String) {
+        val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
+        val notificationId = eventIdOrTitle.hashCode()
+        val intent = Intent(context, EventReminderReceiver::class.java)
+        val pendingIntent = PendingIntent.getBroadcast(
+            context,
+            notificationId,
+            intent,
+            PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE
+        ) ?: return
+        alarmManager.cancel(pendingIntent)
+        pendingIntent.cancel()
+    }
+
+    fun triggerInstantNotificationPreview(
+        context: Context,
+        event: CalendarEvent,
+        includeWhatsAppAction: Boolean = true
+    ) {
         val wishMessage = DefaultCatalog.formatTemplate(
             event.whatsappTemplate.ifBlank {
                 "Happy ${event.categoryName}, ${event.contactName.ifBlank { event.title }}! 🎉"
@@ -70,6 +93,7 @@ object ReminderScheduler {
             putExtra(EventReminderReceiver.EXTRA_CONTACT_PHONE, event.contactPhone)
             putExtra(EventReminderReceiver.EXTRA_WHATSAPP_MSG, wishMessage)
             putExtra(EventReminderReceiver.EXTRA_NOTIFICATION_ID, (System.currentTimeMillis() % 10000).toInt())
+            putExtra(EventReminderReceiver.EXTRA_INCLUDE_WHATSAPP_ACTION, includeWhatsAppAction)
         }
         EventReminderReceiver().onReceive(context, intent)
     }
@@ -77,24 +101,27 @@ object ReminderScheduler {
     private fun computeNextTriggerMillis(event: CalendarEvent): Long {
         return try {
             val baseDate = LocalDate.parse(event.dateIso)
-            val today = LocalDate.now()
-            val targetDate = if (event.recurringYearly) {
-                var candidate = baseDate.withYear(today.year)
-                if (candidate.isBefore(today)) {
-                    candidate = candidate.plusYears(1)
-                }
-                candidate.minusDays(event.reminderDaysBefore.coerceAtLeast(0L))
-            } else {
-                baseDate.minusDays(event.reminderDaysBefore.coerceAtLeast(0L))
-            }
-
+            val now = LocalDateTime.now()
+            val today = now.toLocalDate()
             val parts = event.time24.split(":")
             val hour = parts.getOrNull(0)?.toIntOrNull()?.coerceIn(0, 23) ?: 9
             val minute = parts.getOrNull(1)?.toIntOrNull()?.coerceIn(0, 59) ?: 0
-            LocalDateTime.of(targetDate, LocalTime.of(hour, minute))
-                .atZone(ZoneId.systemDefault())
-                .toInstant()
-                .toEpochMilli()
+            val eventTime = LocalTime.of(hour, minute)
+            val daysBefore = event.reminderDaysBefore.coerceAtLeast(0L)
+
+            val targetDateTime = if (event.recurringYearly) {
+                var candidateEventDate = baseDate.withYear(today.year)
+                var candidateTrigger = LocalDateTime.of(candidateEventDate.minusDays(daysBefore), eventTime)
+                if (!candidateTrigger.isAfter(now)) {
+                    candidateEventDate = candidateEventDate.plusYears(1)
+                    candidateTrigger = LocalDateTime.of(candidateEventDate.minusDays(daysBefore), eventTime)
+                }
+                candidateTrigger
+            } else {
+                LocalDateTime.of(baseDate.minusDays(daysBefore), eventTime)
+            }
+
+            targetDateTime.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
         } catch (_: Exception) {
             System.currentTimeMillis() + 60_000L
         }

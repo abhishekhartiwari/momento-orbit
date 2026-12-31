@@ -114,12 +114,8 @@ class EventRepository(private val db: FirebaseFirestore) {
         return try {
             val uid = requireUserId()
             val docRef = db.collection("users").document(uid).collection("events").document()
-            val safeDateIso = if (Regex("^[0-9]{4}-[0-9]{2}-[0-9]{2}$").matches(event.dateIso.trim())) {
-                event.dateIso.trim()
-            } else {
-                "2026-11-19"
-            }
-            val safeTime24 = event.time24.trim().take(5).let { if (it.length == 5) it else "09:00" }
+            val safeDateIso = com.example.data.model.normalizeDateIso(event.dateIso)
+            val safeTime24 = com.example.data.model.normalizeTime24(event.time24)
             val safeEventType = com.example.data.model.EventType.fromString(event.eventType).name
             val payload = mapOf(
                 "userId" to uid,
@@ -127,7 +123,7 @@ class EventRepository(private val db: FirebaseFirestore) {
                 "dateIso" to safeDateIso,
                 "time24" to safeTime24,
                 "eventType" to safeEventType,
-                "categoryId" to event.categoryId.trim().take(100).ifBlank { "cat_event" },
+                "categoryId" to event.categoryId.trim().take(100).ifBlank { "cat_family" },
                 "categoryName" to event.categoryName.trim().take(60).ifBlank { "Event" },
                 "colorHex" to event.colorHex.trim().take(12).ifBlank { "#4ECDC4" },
                 "notes" to event.notes.take(1000),
@@ -160,19 +156,15 @@ class EventRepository(private val db: FirebaseFirestore) {
             require(event.id.isNotBlank()) { "Event ID must not be blank for update" }
             val docRef = db.collection("users").document(uid).collection("events").document(event.id)
             docPath = docRef.path
-            val safeDateIso = if (Regex("^[0-9]{4}-[0-9]{2}-[0-9]{2}$").matches(event.dateIso.trim())) {
-                event.dateIso.trim()
-            } else {
-                "2026-11-19"
-            }
-            val safeTime24 = event.time24.trim().take(5).let { if (it.length == 5) it else "09:00" }
+            val safeDateIso = com.example.data.model.normalizeDateIso(event.dateIso)
+            val safeTime24 = com.example.data.model.normalizeTime24(event.time24)
             val safeEventType = com.example.data.model.EventType.fromString(event.eventType).name
             val payload = mapOf(
                 "title" to event.title.trim().take(200).ifEmpty { "Untitled Event" },
                 "dateIso" to safeDateIso,
                 "time24" to safeTime24,
                 "eventType" to safeEventType,
-                "categoryId" to event.categoryId.trim().take(100).ifBlank { "cat_event" },
+                "categoryId" to event.categoryId.trim().take(100).ifBlank { "cat_family" },
                 "categoryName" to event.categoryName.trim().take(60).ifBlank { "Event" },
                 "colorHex" to event.colorHex.trim().take(12).ifBlank { "#4ECDC4" },
                 "notes" to event.notes.take(1000),

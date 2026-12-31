@@ -6,9 +6,11 @@ import android.content.ClipboardManager
 import android.content.Context
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -21,6 +23,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -35,7 +38,9 @@ import androidx.compose.material.icons.filled.ContactPhone
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.NotificationsActive
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material.icons.filled.Widgets
 import androidx.compose.material3.AssistChip
@@ -45,6 +50,7 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -67,13 +73,19 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.model.CalendarEvent
+import com.example.data.model.CelebrationFilter
 import com.example.data.model.DefaultCatalog
 import com.example.data.model.EventCategory
 import com.example.data.model.EventType
 import com.example.data.model.MessageTemplate
+import com.example.data.model.computeDaysUntilNextOccurrence
+import com.example.data.model.computeNextOccurrenceDate
+import com.example.data.model.filterUpcomingEvents
+import com.example.data.model.sortEventsByUpcoming
 import com.example.data.preferences.ThemeMode
 import com.example.data.preferences.UserPreferencesState
 import com.example.ui.components.CategoryPaletteHexes
@@ -83,16 +95,22 @@ import com.example.ui.theme.CoralBirthday
 import com.example.ui.theme.MintEvent
 import com.example.ui.theme.WhatsAppGreen
 import com.example.ui.theme.parseColorHex
-import com.google.firebase.Firebase
-import com.google.firebase.auth.auth
 import com.example.ui.viewmodel.WishCraftState
 import com.example.util.CalendarSyncHelper
 import com.example.util.WhatsAppHelper
+import com.google.firebase.Firebase
+import com.google.firebase.FirebaseApp
+import com.google.firebase.auth.auth
 import java.text.SimpleDateFormat
 import java.time.LocalDate
-import java.time.temporal.ChronoUnit
+import java.time.format.DateTimeFormatter
 import java.util.Date
 import java.util.Locale
+
+private fun copyToClipboard(context: Context, label: String, text: String) {
+    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+    clipboard?.setPrimaryClip(ClipData.newPlainText(label, text))
+}
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -108,16 +126,38 @@ fun CelebrationsAndCategoriesScreen(
     onSendWhatsAppReminder: (CalendarEvent) -> Unit,
     onTestPushNotification: (CalendarEvent) -> Unit
 ) {
-    var selectedTypeFilter by remember { mutableStateOf<EventType?>(null) }
+    var selectedFilter by remember { mutableStateOf(CelebrationFilter.ALL) }
     var newCatName by remember { mutableStateOf("") }
     var newCatHex by remember { mutableStateOf(CategoryPaletteHexes.first()) }
+    var showCategoryEditor by remember { mutableStateOf(false) }
 
-    val filtered = remember(events, selectedTypeFilter) {
-        if (selectedTypeFilter == null) {
-            events
-        } else {
-            events.filter { it.eventType == selectedTypeFilter!!.name }
+    val filtered = remember(events, selectedFilter) {
+        val base = when (selectedFilter) {
+            CelebrationFilter.ALL -> events
+            CelebrationFilter.BIRTHDAY -> events.filter { it.eventType == EventType.BIRTHDAY.name }
+            CelebrationFilter.ANNIVERSARY -> events.filter { it.eventType == EventType.ANNIVERSARY.name }
+            CelebrationFilter.EVENTS_AND_TASKS -> events.filter {
+                it.eventType == EventType.EVENT.name || it.eventType == EventType.TASK.name
+            }
         }
+        sortEventsByUpcoming(base)
+    }
+
+    val grouped = remember(filtered) {
+        val today = LocalDate.now()
+        val sections = linkedMapOf<String, MutableList<CalendarEvent>>()
+        filtered.forEach { ev ->
+            val days = computeDaysUntilNextOccurrence(ev.dateIso, ev.recurringYearly, today)
+            val bucket = when {
+                days == 0L -> "Happening Today"
+                days in 1L..7L -> "Next 7 Days"
+                days in 8L..30L -> "This Month"
+                days > 30L -> "Later This Year"
+                else -> "Past Events"
+            }
+            sections.getOrPut(bucket) { mutableListOf() }.add(ev)
+        }
+        sections
     }
 
     Column(
@@ -126,10 +166,12 @@ fun CelebrationsAndCategoriesScreen(
             .padding(horizontal = 16.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        // Summary Stats Row
+        // Summary Stats Row (Fixed: Events & Tasks filter now includes BOTH EVENT and TASK!)
         val bdayCount = events.count { it.eventType == EventType.BIRTHDAY.name }
         val annivCount = events.count { it.eventType == EventType.ANNIVERSARY.name }
-        val eventCount = events.count { it.eventType == EventType.EVENT.name || it.eventType == EventType.TASK.name }
+        val eventTaskCount = events.count {
+            it.eventType == EventType.EVENT.name || it.eventType == EventType.TASK.name
+        }
 
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -140,9 +182,14 @@ fun CelebrationsAndCategoriesScreen(
                 count = bdayCount,
                 label = "Birthdays",
                 tint = CoralBirthday,
+                selected = selectedFilter == CelebrationFilter.BIRTHDAY,
                 modifier = Modifier.weight(1f),
                 onClick = {
-                    selectedTypeFilter = if (selectedTypeFilter == EventType.BIRTHDAY) null else EventType.BIRTHDAY
+                    selectedFilter = if (selectedFilter == CelebrationFilter.BIRTHDAY) {
+                        CelebrationFilter.ALL
+                    } else {
+                        CelebrationFilter.BIRTHDAY
+                    }
                 }
             )
             CelebrationStatCard(
@@ -150,19 +197,29 @@ fun CelebrationsAndCategoriesScreen(
                 count = annivCount,
                 label = "Anniversaries",
                 tint = ChampagneGold,
+                selected = selectedFilter == CelebrationFilter.ANNIVERSARY,
                 modifier = Modifier.weight(1f),
                 onClick = {
-                    selectedTypeFilter = if (selectedTypeFilter == EventType.ANNIVERSARY) null else EventType.ANNIVERSARY
+                    selectedFilter = if (selectedFilter == CelebrationFilter.ANNIVERSARY) {
+                        CelebrationFilter.ALL
+                    } else {
+                        CelebrationFilter.ANNIVERSARY
+                    }
                 }
             )
             CelebrationStatCard(
                 emoji = "📅",
-                count = eventCount,
+                count = eventTaskCount,
                 label = "Events & Tasks",
                 tint = MintEvent,
+                selected = selectedFilter == CelebrationFilter.EVENTS_AND_TASKS,
                 modifier = Modifier.weight(1f),
                 onClick = {
-                    selectedTypeFilter = if (selectedTypeFilter == EventType.EVENT) null else EventType.EVENT
+                    selectedFilter = if (selectedFilter == CelebrationFilter.EVENTS_AND_TASKS) {
+                        CelebrationFilter.ALL
+                    } else {
+                        CelebrationFilter.EVENTS_AND_TASKS
+                    }
                 }
             )
         }
@@ -171,17 +228,35 @@ fun CelebrationsAndCategoriesScreen(
         Card(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(22.dp),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)),
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
         ) {
             Column(
                 modifier = Modifier.padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Text(
-                    text = "🎨 Custom Color-Coded Categories",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold
-                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Categories & Colors",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = if (showCategoryEditor) "Done" else "+ New",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.primary,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable { showCategoryEditor = !showCategoryEditor }
+                            .padding(horizontal = 6.dp, vertical = 2.dp)
+                    )
+                }
+
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -190,18 +265,18 @@ fun CelebrationsAndCategoriesScreen(
                         val catColor = parseColorHex(cat.colorHex)
                         val isBuiltIn = cat.id.startsWith("cat_")
                         Surface(
-                            shape = RoundedCornerShape(50),
-                            color = catColor.copy(alpha = 0.18f),
-                            modifier = Modifier.border(1.dp, catColor.copy(alpha = 0.5f), RoundedCornerShape(50))
+                            shape = RoundedCornerShape(999.dp),
+                            color = catColor.copy(alpha = 0.16f),
+                            border = BorderStroke(1.dp, catColor.copy(alpha = 0.42f))
                         ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
                                 Box(
                                     modifier = Modifier
-                                        .size(10.dp)
+                                        .size(8.dp)
                                         .clip(CircleShape)
                                         .background(catColor)
                                 )
@@ -225,87 +300,146 @@ fun CelebrationsAndCategoriesScreen(
                     }
                 }
 
-                HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.2f))
+                if (showCategoryEditor) {
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    OutlinedTextField(
-                        value = newCatName,
-                        onValueChange = { newCatName = it },
-                        label = { Text("Add Category (e.g. Gym, VIP)") },
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("custom_category_name_input"),
-                        singleLine = true
-                    )
-                    Button(
-                        onClick = {
-                            if (newCatName.isNotBlank()) {
-                                onCreateCategory(newCatName.trim(), newCatHex)
-                                newCatName = ""
-                            }
-                        },
-                        enabled = newCatName.isNotBlank(),
-                        modifier = Modifier.testTag("add_custom_category_button")
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Icon(Icons.Default.Add, contentDescription = null)
-                    }
-                }
-
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    CategoryPaletteHexes.forEach { hex ->
-                        val col = parseColorHex(hex)
-                        Box(
+                        OutlinedTextField(
+                            value = newCatName,
+                            onValueChange = { newCatName = it },
+                            label = { Text("Category name (e.g. VIP, Gym)") },
                             modifier = Modifier
-                                .size(26.dp)
-                                .clip(CircleShape)
-                                .background(col)
-                                .then(
-                                    if (newCatHex == hex) {
-                                        Modifier.border(2.dp, MaterialTheme.colorScheme.onSurface, CircleShape)
-                                    } else {
-                                        Modifier
-                                    }
-                                )
-                                .clickable { newCatHex = hex }
+                                .weight(1f)
+                                .testTag("custom_category_name_input"),
+                            singleLine = true,
+                            shape = RoundedCornerShape(14.dp)
                         )
+                        Button(
+                            onClick = {
+                                if (newCatName.isNotBlank()) {
+                                    onCreateCategory(newCatName.trim(), newCatHex)
+                                    newCatName = ""
+                                }
+                            },
+                            enabled = newCatName.isNotBlank(),
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.testTag("add_custom_category_button")
+                        ) {
+                            Icon(Icons.Default.Add, contentDescription = "Add Category")
+                        }
+                    }
+
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        CategoryPaletteHexes.forEach { hex ->
+                            val col = parseColorHex(hex)
+                            Box(
+                                modifier = Modifier
+                                    .size(28.dp)
+                                    .clip(CircleShape)
+                                    .background(col)
+                                    .then(
+                                        if (newCatHex == hex) {
+                                            Modifier.border(2.dp, MaterialTheme.colorScheme.onSurface, CircleShape)
+                                        } else {
+                                            Modifier
+                                        }
+                                    )
+                                    .clickable { newCatHex = hex }
+                            )
+                        }
                     }
                 }
             }
         }
 
-        Text(
-            text = "Upcoming Birthdays, Anniversaries & Events (${filtered.size})",
-            style = MaterialTheme.typography.titleLarge,
-            fontWeight = FontWeight.Bold
-        )
-
-        filtered.forEach { ev ->
-            val daysAway = computeDaysUntilNextOccurrence(ev.dateIso, ev.recurringYearly)
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "${selectedFilter.label} (${filtered.size})",
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold
+            )
+            if (selectedFilter != CelebrationFilter.ALL) {
                 Text(
-                    text = when (daysAway) {
-                        0L -> "🔥 Happening Today (${ev.dateIso})"
-                        1L -> "⏳ Tomorrow (${ev.dateIso})"
-                        in 2L..365L -> "📅 In $daysAway days (${ev.dateIso})"
-                        else -> "📅 Date: ${ev.dateIso}"
-                    },
+                    text = "Show All",
                     style = MaterialTheme.typography.labelLarge,
                     color = MaterialTheme.colorScheme.primary,
-                    fontWeight = FontWeight.SemiBold
+                    modifier = Modifier.clickable { selectedFilter = CelebrationFilter.ALL }
                 )
-                DetailedEventCard(
-                    event = ev,
-                    onEdit = { onEditEvent(ev) },
-                    onDelete = { onDeleteEvent(ev.id) },
-                    onToggleCompleted = { onToggleCompleted(ev) },
-                    onSendWhatsAppWish = { onSendWhatsAppWish(ev) },
-                    onSendWhatsAppReminder = { onSendWhatsAppReminder(ev) },
-                    onTestPush = { onTestPushNotification(ev) }
+            }
+        }
+
+        if (filtered.isEmpty()) {
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(20.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+            ) {
+                Column(
+                    modifier = Modifier.padding(24.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Text("🎉", fontSize = 28.sp)
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = "No matching entries yet",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = "Tap + Add Event or Speak to add your next celebration.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(top = 2.dp)
+                    )
+                }
+            }
+        } else {
+            grouped.forEach { (sectionTitle, sectionEvents) ->
+                Text(
+                    text = sectionTitle.uppercase(),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.primary,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(top = 4.dp)
                 )
+
+                sectionEvents.forEach { ev ->
+                    val daysAway = computeDaysUntilNextOccurrence(ev.dateIso, ev.recurringYearly)
+                    val nextDate = computeNextOccurrenceDate(ev.dateIso, ev.recurringYearly)
+                    val selectedYear = nextDate?.year ?: LocalDate.now().year
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(
+                            text = when {
+                                daysAway == 0L -> "Today · ${nextDate?.format(DateTimeFormatter.ofPattern("MMM d")) ?: ev.dateIso}"
+                                daysAway == 1L -> "Tomorrow · ${nextDate?.format(DateTimeFormatter.ofPattern("MMM d")) ?: ev.dateIso}"
+                                daysAway > 1L -> "In $daysAway days · ${nextDate?.format(DateTimeFormatter.ofPattern("EEE, MMM d")) ?: ev.dateIso}"
+                                else -> "Date: ${ev.dateIso}"
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        DetailedEventCard(
+                            event = ev,
+                            selectedYear = selectedYear,
+                            onEdit = { onEditEvent(ev) },
+                            onDelete = { onDeleteEvent(ev.id) },
+                            onToggleCompleted = { onToggleCompleted(ev) },
+                            onSendWhatsAppWish = { onSendWhatsAppWish(ev) },
+                            onSendWhatsAppReminder = { onSendWhatsAppReminder(ev) },
+                            onTestPush = { onTestPushNotification(ev) }
+                        )
+                    }
+                }
             }
         }
     }
@@ -317,20 +451,27 @@ private fun CelebrationStatCard(
     count: Int,
     label: String,
     tint: Color,
+    selected: Boolean,
     modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
     Card(
         modifier = modifier
-            .clip(RoundedCornerShape(18.dp))
+            .clip(RoundedCornerShape(20.dp))
             .clickable { onClick() },
-        shape = RoundedCornerShape(18.dp),
-        colors = CardDefaults.cardColors(containerColor = tint.copy(alpha = 0.14f))
+        shape = RoundedCornerShape(20.dp),
+        border = BorderStroke(
+            width = if (selected) 1.8.dp else 1.dp,
+            color = if (selected) tint else tint.copy(alpha = 0.25f)
+        ),
+        colors = CardDefaults.cardColors(
+            containerColor = if (selected) tint.copy(alpha = 0.22f) else tint.copy(alpha = 0.1f)
+        )
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(12.dp),
+                .padding(horizontal = 8.dp, vertical = 14.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Text(text = emoji, fontSize = 22.sp)
@@ -343,26 +484,11 @@ private fun CelebrationStatCard(
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurface
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
         }
-    }
-}
-
-private fun computeDaysUntilNextOccurrence(dateIso: String, recurringYearly: Boolean): Long {
-    return try {
-        val today = LocalDate.now()
-        val parsed = LocalDate.parse(dateIso)
-        val target = if (recurringYearly) {
-            var next = parsed.withYear(today.year)
-            if (next.isBefore(today)) next = next.plusYears(1)
-            next
-        } else {
-            parsed
-        }
-        ChronoUnit.DAYS.between(today, target)
-    } catch (_: Exception) {
-        0L
     }
 }
 
@@ -374,7 +500,8 @@ fun WhatsAppTemplatesHubScreen(
     wishCraftState: WishCraftState,
     onCraftAiWish: (String, EventType, String, String) -> Unit,
     onSaveCustomTemplate: (String, EventType, String) -> Unit,
-    onDeleteCustomTemplate: (String) -> Unit
+    onDeleteCustomTemplate: (String) -> Unit,
+    onShowBanner: (String) -> Unit = {}
 ) {
     val context = LocalContext.current
     var recipientName by remember { mutableStateOf("") }
@@ -382,6 +509,7 @@ fun WhatsAppTemplatesHubScreen(
     var selectedOccasion by remember { mutableStateOf(EventType.BIRTHDAY) }
     var selectedTone by remember { mutableStateOf("Warm & Heartfelt") }
     var extraContext by remember { mutableStateOf("") }
+    var templateFilter by remember { mutableStateOf<EventType?>(null) }
 
     var customTemplateTitle by remember { mutableStateOf("") }
     var customTemplateBody by remember { mutableStateOf("") }
@@ -430,6 +558,11 @@ fun WhatsAppTemplatesHubScreen(
         )
     }
 
+    val filteredTemplates = remember(templates, templateFilter) {
+        if (templateFilter == null) templates
+        else templates.filter { it.eventType == templateFilter!!.name }
+    }
+
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -440,39 +573,59 @@ fun WhatsAppTemplatesHubScreen(
         Card(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(22.dp),
-            colors = CardDefaults.cardColors(
-                containerColor = WhatsAppGreen.copy(alpha = 0.14f)
-            )
+            border = BorderStroke(1.dp, WhatsAppGreen.copy(alpha = 0.35f)),
+            colors = CardDefaults.cardColors(containerColor = Color.Transparent)
         ) {
             Column(
-                modifier = Modifier.padding(16.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(
+                        Brush.verticalGradient(
+                            colors = listOf(
+                                WhatsAppGreen.copy(alpha = 0.16f),
+                                MaterialTheme.colorScheme.surface
+                            )
+                        )
+                    )
+                    .padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Text(
-                    text = "💬 Instant WhatsApp Birthday & Anniversary Alerts",
+                    text = "Quick WhatsApp Wishes",
                     style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.Bold
                 )
                 Text(
-                    text = "Tap any upcoming birthday or anniversary below to send a formatted template wish OR send a WhatsApp reminder alert to yourself/family group.",
+                    text = "Send formatted birthday or anniversary wishes in one tap, or alert yourself first.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
 
-                val celebrationEvents = events.filter {
-                    it.eventType == EventType.BIRTHDAY.name || it.eventType == EventType.ANNIVERSARY.name
-                }.ifEmpty { events.take(3) }
+                val celebrationEvents = remember(events) {
+                    val sorted = sortEventsByUpcoming(events)
+                    sorted.filter {
+                        it.eventType == EventType.BIRTHDAY.name || it.eventType == EventType.ANNIVERSARY.name
+                    }.ifEmpty { sorted.take(3) }
+                }
 
                 if (celebrationEvents.isEmpty()) {
                     Text(
-                        text = "No birthdays added yet. Add one using + or Mic to send WhatsApp reminders!",
+                        text = "No birthdays added yet. Add one using + or Speak to unlock quick wishes.",
                         style = MaterialTheme.typography.bodyMedium
                     )
                 } else {
                     celebrationEvents.take(5).forEach { ev ->
+                        val days = computeDaysUntilNextOccurrence(ev.dateIso, ev.recurringYearly)
+                        val daysBadge = when (days) {
+                            0L -> "Today"
+                            1L -> "Tomorrow"
+                            in 2L..3650L -> "In ${days}d"
+                            else -> ev.dateIso
+                        }
                         Surface(
                             shape = RoundedCornerShape(16.dp),
-                            color = MaterialTheme.colorScheme.surface
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
                         ) {
                             Row(
                                 modifier = Modifier
@@ -484,11 +637,13 @@ fun WhatsAppTemplatesHubScreen(
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
                                         text = "${if (ev.eventType == "BIRTHDAY") "🎂" else "💍"} ${ev.title}",
-                                        style = MaterialTheme.typography.titleMedium,
-                                        fontWeight = FontWeight.Bold
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
                                     )
                                     Text(
-                                        text = "Date: ${ev.dateIso} • ${ev.contactPhone.ifBlank { "Choose Contact in WhatsApp" }}",
+                                        text = "$daysBadge · ${ev.contactPhone.ifBlank { "Pick contact in WhatsApp" }}",
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
@@ -504,13 +659,13 @@ fun WhatsAppTemplatesHubScreen(
                                             )
                                             WhatsAppHelper.sendWhatsAppWish(context, ev.contactPhone, formatted)
                                         },
-                                        label = { Text("Send Wish") }
+                                        shape = RoundedCornerShape(999.dp),
+                                        label = { Text("Wish", fontWeight = FontWeight.Bold) }
                                     )
                                     AssistChip(
-                                        onClick = {
-                                            WhatsAppHelper.sendWhatsAppSelfReminder(context, ev)
-                                        },
-                                        label = { Text("Alert Me") }
+                                        onClick = { WhatsAppHelper.sendWhatsAppSelfReminder(context, ev) },
+                                        shape = RoundedCornerShape(999.dp),
+                                        label = { Text("Alert") }
                                     )
                                 }
                             }
@@ -524,6 +679,7 @@ fun WhatsAppTemplatesHubScreen(
         Card(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(22.dp),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)),
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
         ) {
             Column(
@@ -531,17 +687,55 @@ fun WhatsAppTemplatesHubScreen(
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(
-                        imageVector = Icons.Default.AutoAwesome,
-                        contentDescription = null,
-                        tint = ChampagneGold
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = "AI WhatsApp Wish Crafter",
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.Bold
-                    )
+                    Box(
+                        modifier = Modifier
+                            .size(34.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(ChampagneGold.copy(alpha = 0.18f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.AutoAwesome,
+                            contentDescription = null,
+                            tint = ChampagneGold,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Column {
+                        Text(
+                            text = "AI Wish Crafter",
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = "Generate tailored messages powered by Gemini",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+
+                // Occasion Selector (Fixed: previously hardcoded to BIRTHDAY!)
+                Text(
+                    text = "Occasion",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    EventType.entries.forEach { occasion ->
+                        FilterChip(
+                            selected = selectedOccasion == occasion,
+                            onClick = { selectedOccasion = occasion },
+                            shape = RoundedCornerShape(999.dp),
+                            label = { Text(occasion.label) }
+                        )
+                    }
                 }
 
                 Row(
@@ -551,22 +745,24 @@ fun WhatsAppTemplatesHubScreen(
                     OutlinedTextField(
                         value = recipientName,
                         onValueChange = { recipientName = it },
-                        label = { Text("Recipient Name") },
+                        label = { Text("Recipient") },
                         placeholder = { Text("e.g. Rohan") },
                         modifier = Modifier.weight(1f),
-                        singleLine = true
+                        singleLine = true,
+                        shape = RoundedCornerShape(14.dp)
                     )
                     OutlinedTextField(
                         value = recipientPhone,
                         onValueChange = { recipientPhone = it },
                         label = { Text("WhatsApp Phone") },
-                        placeholder = { Text("+1555...") },
+                        placeholder = { Text("+91...") },
                         modifier = Modifier.weight(1.2f),
                         singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
                         trailingIcon = {
                             IconButton(onClick = { showHubPhonebookDialog = true }) {
                                 Icon(
-                                    imageVector = androidx.compose.material.icons.Icons.Default.ContactPhone,
+                                    imageVector = Icons.Default.ContactPhone,
                                     contentDescription = "Pick from Phonebook",
                                     tint = MaterialTheme.colorScheme.primary
                                 )
@@ -575,6 +771,11 @@ fun WhatsAppTemplatesHubScreen(
                     )
                 }
 
+                Text(
+                    text = "Tone",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp)
@@ -583,6 +784,7 @@ fun WhatsAppTemplatesHubScreen(
                         FilterChip(
                             selected = selectedTone == tone,
                             onClick = { selectedTone = tone },
+                            shape = RoundedCornerShape(999.dp),
                             label = { Text(tone) }
                         )
                     }
@@ -594,7 +796,8 @@ fun WhatsAppTemplatesHubScreen(
                     label = { Text("Special memory or milestone (optional)") },
                     placeholder = { Text("e.g. Turning 25, loves coffee and travel") },
                     modifier = Modifier.fillMaxWidth(),
-                    singleLine = true
+                    singleLine = true,
+                    shape = RoundedCornerShape(14.dp)
                 )
 
                 Button(
@@ -602,37 +805,46 @@ fun WhatsAppTemplatesHubScreen(
                         onCraftAiWish(recipientName, selectedOccasion, selectedTone, extraContext)
                     },
                     enabled = wishCraftState !is WishCraftState.Generating,
+                    shape = RoundedCornerShape(14.dp),
                     modifier = Modifier
                         .fillMaxWidth()
+                        .height(48.dp)
                         .testTag("craft_ai_whatsapp_wish_button")
                 ) {
                     if (wishCraftState is WishCraftState.Generating) {
-                        CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(18.dp),
+                            strokeWidth = 2.dp,
+                            color = MaterialTheme.colorScheme.onPrimary
+                        )
                         Spacer(modifier = Modifier.width(8.dp))
-                        Text("Crafting personalized WhatsApp message...")
+                        Text("Crafting wish...")
                     } else {
                         Icon(Icons.Default.AutoAwesome, contentDescription = null)
                         Spacer(modifier = Modifier.width(8.dp))
-                        Text("Generate Personalized WhatsApp Wish")
+                        Text("Generate Personalized Wish", fontWeight = FontWeight.Bold)
                     }
                 }
 
                 if (wishCraftState is WishCraftState.Success) {
-                    Card(
-                        colors = CardDefaults.cardColors(
-                            containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.4f)
-                        ),
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.3f)),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Column(
-                            modifier = Modifier.padding(12.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             Text(
                                 text = wishCraftState.message,
                                 style = MaterialTheme.typography.bodyLarge
                             )
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
                                 Button(
                                     onClick = {
                                         WhatsAppHelper.sendWhatsAppWish(
@@ -641,22 +853,35 @@ fun WhatsAppTemplatesHubScreen(
                                             message = wishCraftState.message
                                         )
                                     },
+                                    shape = RoundedCornerShape(999.dp),
                                     colors = ButtonDefaults.buttonColors(containerColor = WhatsAppGreen)
                                 ) {
-                                    Icon(Icons.AutoMirrored.Filled.Send, contentDescription = null, tint = Color.White)
+                                    Icon(Icons.AutoMirrored.Filled.Send, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
                                     Spacer(modifier = Modifier.width(6.dp))
-                                    Text("Send on WhatsApp", color = Color.White)
+                                    Text("WhatsApp", color = Color.White)
+                                }
+                                OutlinedButton(
+                                    onClick = {
+                                        copyToClipboard(context, "AI Wish", wishCraftState.message)
+                                        onShowBanner("Wish copied to clipboard!")
+                                    },
+                                    shape = RoundedCornerShape(999.dp)
+                                ) {
+                                    Icon(Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(15.dp))
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text("Copy")
                                 }
                                 OutlinedButton(
                                     onClick = {
                                         onSaveCustomTemplate(
-                                            "AI Wish for ${recipientName.ifBlank { "Friend" }}",
+                                            "${selectedOccasion.label} Wish for ${recipientName.ifBlank { "Friend" }}",
                                             selectedOccasion,
                                             wishCraftState.message
                                         )
-                                    }
+                                    },
+                                    shape = RoundedCornerShape(999.dp)
                                 ) {
-                                    Text("Save as Template")
+                                    Text("Save Template")
                                 }
                             }
                         }
@@ -675,6 +900,7 @@ fun WhatsAppTemplatesHubScreen(
         Card(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(22.dp),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)),
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
         ) {
             Column(
@@ -682,16 +908,40 @@ fun WhatsAppTemplatesHubScreen(
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Text(
-                    text = "📋 WhatsApp Template Messages Library",
+                    text = "Templates Library (${filteredTemplates.size})",
                     style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.Bold
                 )
 
-                templates.forEach { tpl ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    FilterChip(
+                        selected = templateFilter == null,
+                        onClick = { templateFilter = null },
+                        shape = RoundedCornerShape(999.dp),
+                        label = { Text("All") }
+                    )
+                    EventType.entries.forEach { t ->
+                        FilterChip(
+                            selected = templateFilter == t,
+                            onClick = { templateFilter = if (templateFilter == t) null else t },
+                            shape = RoundedCornerShape(999.dp),
+                            label = { Text(t.label) }
+                        )
+                    }
+                }
+
+                filteredTemplates.forEach { tpl ->
                     val isBuiltIn = tpl.id.startsWith("tpl_")
+                    val typeColor = parseColorHex(EventType.fromString(tpl.eventType).defaultColorHex)
                     Surface(
                         shape = RoundedCornerShape(16.dp),
-                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Column(modifier = Modifier.padding(12.dp)) {
@@ -700,11 +950,25 @@ fun WhatsAppTemplatesHubScreen(
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Text(
-                                    text = tpl.title,
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.Bold
-                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = tpl.title,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Surface(
+                                        shape = RoundedCornerShape(5.dp),
+                                        color = typeColor.copy(alpha = 0.16f),
+                                        modifier = Modifier.padding(top = 2.dp)
+                                    ) {
+                                        Text(
+                                            text = EventType.fromString(tpl.eventType).label,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = typeColor,
+                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                                        )
+                                    }
+                                }
                                 Row {
                                     IconButton(
                                         onClick = {
@@ -713,21 +977,46 @@ fun WhatsAppTemplatesHubScreen(
                                                 .replace("{event}", tpl.title)
                                                 .replace("{date}", LocalDate.now().toString())
                                                 .replace("{time}", "09:00")
+                                            copyToClipboard(context, tpl.title, sampleFilled)
+                                            onShowBanner("Template copied to clipboard!")
+                                        },
+                                        modifier = Modifier.size(36.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.ContentCopy,
+                                            contentDescription = "Copy Template",
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(17.dp)
+                                        )
+                                    }
+                                    IconButton(
+                                        onClick = {
+                                            val sampleFilled = tpl.messageBody
+                                                .replace("{name}", recipientName.ifBlank { "Friend" })
+                                                .replace("{event}", tpl.title)
+                                                .replace("{date}", LocalDate.now().toString())
+                                                .replace("{time}", "09:00")
                                             WhatsAppHelper.sendWhatsAppWish(context, recipientPhone, sampleFilled)
-                                        }
+                                        },
+                                        modifier = Modifier.size(36.dp)
                                     ) {
                                         Icon(
                                             imageVector = Icons.AutoMirrored.Filled.Send,
                                             contentDescription = "Send Template on WhatsApp",
-                                            tint = WhatsAppGreen
+                                            tint = WhatsAppGreen,
+                                            modifier = Modifier.size(17.dp)
                                         )
                                     }
                                     if (!isBuiltIn && tpl.id.isNotBlank()) {
-                                        IconButton(onClick = { onDeleteCustomTemplate(tpl.id) }) {
+                                        IconButton(
+                                            onClick = { onDeleteCustomTemplate(tpl.id) },
+                                            modifier = Modifier.size(36.dp)
+                                        ) {
                                             Icon(
                                                 imageVector = Icons.Default.DeleteOutline,
                                                 contentDescription = "Delete Template",
-                                                tint = MaterialTheme.colorScheme.error
+                                                tint = MaterialTheme.colorScheme.error,
+                                                modifier = Modifier.size(17.dp)
                                             )
                                         }
                                     }
@@ -735,17 +1024,21 @@ fun WhatsAppTemplatesHubScreen(
                             }
                             Text(
                                 text = tpl.messageBody,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(top = 6.dp)
                             )
                         }
                     }
                 }
 
-                HorizontalDivider(modifier = Modifier.padding(vertical = 6.dp))
+                HorizontalDivider(
+                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
+                    modifier = Modifier.padding(vertical = 4.dp)
+                )
 
                 Text(
-                    text = "Create New Reusable WhatsApp Template",
+                    text = "Create New Template (${selectedOccasion.label})",
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold
                 )
@@ -755,15 +1048,17 @@ fun WhatsAppTemplatesHubScreen(
                     label = { Text("Template Title") },
                     placeholder = { Text("e.g. Belated Birthday Surprise") },
                     modifier = Modifier.fillMaxWidth(),
-                    singleLine = true
+                    singleLine = true,
+                    shape = RoundedCornerShape(14.dp)
                 )
                 OutlinedTextField(
                     value = customTemplateBody,
                     onValueChange = { customTemplateBody = it },
-                    label = { Text("Template Message (use {name}, {event}, {date})") },
+                    label = { Text("Message ({name}, {event}, {date})") },
                     placeholder = { Text("Happy Birthday {name}! Hope you have an unforgettable day!") },
                     modifier = Modifier.fillMaxWidth(),
-                    minLines = 2
+                    minLines = 2,
+                    shape = RoundedCornerShape(14.dp)
                 )
                 Button(
                     onClick = {
@@ -778,6 +1073,7 @@ fun WhatsAppTemplatesHubScreen(
                         }
                     },
                     enabled = customTemplateTitle.isNotBlank() && customTemplateBody.isNotBlank(),
+                    shape = RoundedCornerShape(14.dp),
                     modifier = Modifier.testTag("save_custom_template_button")
                 ) {
                     Icon(Icons.Default.Add, contentDescription = null)
@@ -789,11 +1085,12 @@ fun WhatsAppTemplatesHubScreen(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SyncCloudAndWidgetScreen(
     events: List<CalendarEvent>,
-    categoriesCount: Int,
-    templatesCount: Int,
+    categories: List<EventCategory>,
+    templates: List<MessageTemplate>,
     userPreferences: UserPreferencesState,
     onImportGoogleCalendar: () -> Unit,
     onExportAllToGoogleCalendar: () -> Unit,
@@ -805,9 +1102,23 @@ fun SyncCloudAndWidgetScreen(
     onTestPushNotification: () -> Unit,
     onOpenAddEvent: () -> Unit,
     onOpenVoiceEntry: () -> Unit,
-    onSignOut: () -> Unit
+    onSignOut: () -> Unit,
+    onShowBanner: (String) -> Unit = {}
 ) {
     val context = LocalContext.current
+    val currentUser = Firebase.auth.currentUser
+    val displayName = currentUser?.displayName?.ifBlank { null } ?: "WishDay User"
+    val currentEmail = currentUser?.email ?: ""
+    val currentUid = currentUser?.uid ?: "signed-in-user"
+    val projectId = remember {
+        try {
+            FirebaseApp.getInstance().options.projectId?.takeIf { it.isNotBlank() }
+                ?: "gen-lang-client-0132174660"
+        } catch (_: Exception) {
+            "gen-lang-client-0132174660"
+        }
+    }
+    val avatarInitial = displayName.firstOrNull()?.uppercaseChar()?.toString() ?: "W"
 
     val calendarPermissionsLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestMultiplePermissions()
@@ -818,16 +1129,87 @@ fun SyncCloudAndWidgetScreen(
         }
     }
 
+    val upcoming3 = remember(events) {
+        filterUpcomingEvents(events).take(3).ifEmpty { events.take(3) }
+    }
+
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
+        // 0. Profile & Account Summary Header Card
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(22.dp),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(52.dp)
+                        .clip(CircleShape)
+                        .background(
+                            Brush.linearGradient(
+                                colors = listOf(ChampagneGold, CoralBirthday)
+                            )
+                        ),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = avatarInitial,
+                        style = MaterialTheme.typography.headlineMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = Color(0xFF1A1400)
+                    )
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = displayName,
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    if (currentEmail.isNotBlank()) {
+                        Text(
+                            text = currentEmail,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = MintEvent.copy(alpha = 0.16f),
+                        modifier = Modifier.padding(top = 5.dp)
+                    ) {
+                        Text(
+                            text = "● Cloud Sync Active · ${events.size} events",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MintEvent,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                        )
+                    }
+                }
+            }
+        }
+
         // 1. Google Calendar Seamless Integration Card
         Card(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(22.dp),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)),
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
         ) {
             Column(
@@ -842,13 +1224,13 @@ fun SyncCloudAndWidgetScreen(
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
-                        text = "Google Calendar Two-Way Sync",
+                        text = "Google Calendar Sync",
                         style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.Bold
                     )
                 }
                 Text(
-                    text = "Seamlessly import existing schedules, birthdays, and meetings from your device's Google Calendar or export Momento Orbit events with yearly recurrence.",
+                    text = "Import existing schedules, birthdays, and meetings from your device calendar or export WishDay Calendar events with yearly recurrence.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -857,9 +1239,10 @@ fun SyncCloudAndWidgetScreen(
                     val formatted = SimpleDateFormat("MMM d, hh:mm a", Locale.getDefault())
                         .format(Date(userPreferences.lastGoogleCalendarSyncEpochMs))
                     Text(
-                        text = "✅ Last Google Calendar Sync: $formatted",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = MintEvent
+                        text = "Last synced: $formatted",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MintEvent,
+                        fontWeight = FontWeight.SemiBold
                     )
                 }
 
@@ -880,31 +1263,34 @@ fun SyncCloudAndWidgetScreen(
                                 )
                             }
                         },
+                        shape = RoundedCornerShape(14.dp),
                         modifier = Modifier
                             .weight(1f)
                             .testTag("import_google_calendar_button")
                     ) {
                         Icon(Icons.Default.Sync, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text("Import Schedules")
+                        Text("Import")
                     }
 
                     OutlinedButton(
                         onClick = onExportAllToGoogleCalendar,
+                        shape = RoundedCornerShape(14.dp),
                         modifier = Modifier
                             .weight(1f)
                             .testTag("export_google_calendar_button")
                     ) {
-                        Text("Export to Google Cal")
+                        Text("Export All")
                     }
                 }
             }
         }
 
-        // 2. Cloud Firestore Backup & Restore Status Card
+        // 2. Cloud Firestore Backup & JSON Export Card
         Card(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(22.dp),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)),
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
         ) {
             Column(
@@ -919,53 +1305,56 @@ fun SyncCloudAndWidgetScreen(
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
-                        text = "Cloud Backup & Real-Time Sync",
+                        text = "Cloud Backup & Export",
                         style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.Bold
                     )
                 }
                 val databaseId = context.getString(com.example.R.string.firestore_database_id)
-                val currentUid = com.google.firebase.Firebase.auth.currentUser?.uid ?: "signed-in-user"
-                val currentEmail = com.google.firebase.Firebase.auth.currentUser?.email ?: ""
                 val consoleUrl =
-                    "https://console.firebase.google.com/project/gen-lang-client-0132174660/firestore/databases/$databaseId/data"
+                    "https://console.firebase.google.com/project/$projectId/firestore/databases/$databaseId/data"
                 var showDbInspector by remember { mutableStateOf(false) }
 
                 Text(
-                    text = "Backed up in Cloud Firestore: ${events.size} events/birthdays, $categoriesCount categories, and $templatesCount WhatsApp templates.",
+                    text = "${events.size} events · ${categories.size} categories · ${templates.size} templates synced in real time.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
 
                 Surface(
                     shape = RoundedCornerShape(14.dp),
-                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(
                         modifier = Modifier.padding(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                        verticalArrangement = Arrangement.spacedBy(3.dp)
                     ) {
                         Text(
-                            text = "Firebase Cloud Firestore Details",
+                            text = "Firestore Connection",
                             style = MaterialTheme.typography.labelLarge,
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.primary
                         )
                         Text(
-                            text = "• Project ID: gen-lang-client-0132174660",
+                            text = "Project: $projectId",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         Text(
-                            text = "• Database ID: $databaseId",
+                            text = "Database: $databaseId",
                             style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                         Text(
-                            text = "• Path: users/$currentUid/events (${if (currentEmail.isNotBlank()) currentEmail else "Google Auth"})",
+                            text = "Path: users/$currentUid/events",
                             style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
@@ -976,56 +1365,70 @@ fun SyncCloudAndWidgetScreen(
                 ) {
                     Button(
                         onClick = onVerifyCloudBackup,
+                        shape = RoundedCornerShape(14.dp),
                         modifier = Modifier
                             .weight(1f)
                             .testTag("verify_cloud_backup_button")
                     ) {
                         Icon(Icons.Default.CloudSync, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text("Sync & Backup Now")
+                        Text("Verify Cloud")
                     }
 
                     OutlinedButton(
                         onClick = {
-                            val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                            clipboard?.setPrimaryClip(ClipData.newPlainText("Firestore Console URL", consoleUrl))
+                            val json = DefaultCatalog.buildJsonBackup(events, categories, templates)
+                            WhatsAppHelper.shareText(
+                                context = context,
+                                title = "WishDay Calendar Backup JSON",
+                                text = json
+                            )
                         },
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Export JSON")
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = {
+                            copyToClipboard(context, "Firestore Console URL", consoleUrl)
+                            onShowBanner("Firestore Console URL copied!")
+                        },
+                        shape = RoundedCornerShape(14.dp),
                         modifier = Modifier
                             .weight(1f)
                             .testTag("copy_console_url_button")
                     ) {
-                        Icon(Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Icon(Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(15.dp))
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text("Copy Console URL")
+                        Text("Console URL")
                     }
-                }
 
-                OutlinedButton(
-                    onClick = { showDbInspector = !showDbInspector },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("toggle_db_inspector_button")
-                ) {
-                    Text(
-                        if (showDbInspector) {
-                            "Hide Live Firestore Documents (${events.size})"
-                        } else {
-                            "Inspect Live Firestore Database Documents (${events.size})"
-                        }
-                    )
+                    OutlinedButton(
+                        onClick = { showDbInspector = !showDbInspector },
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("toggle_db_inspector_button")
+                    ) {
+                        Text(if (showDbInspector) "Hide Docs" else "Inspect (${events.size})")
+                    }
                 }
 
                 if (showDbInspector) {
                     Surface(
                         shape = RoundedCornerShape(14.dp),
                         color = MaterialTheme.colorScheme.background,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .border(
-                                1.dp,
-                                MaterialTheme.colorScheme.outline.copy(alpha = 0.25f),
-                                RoundedCornerShape(14.dp)
-                            )
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        modifier = Modifier.fillMaxWidth()
                     ) {
                         Column(
                             modifier = Modifier.padding(12.dp),
@@ -1043,23 +1446,23 @@ fun SyncCloudAndWidgetScreen(
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .clip(RoundedCornerShape(10.dp))
-                                            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f))
+                                            .background(MaterialTheme.colorScheme.surfaceContainerLow)
                                             .padding(10.dp),
                                         verticalArrangement = Arrangement.spacedBy(2.dp)
                                     ) {
                                         Text(
-                                            text = "docId: ${ev.id.ifBlank { "(pending)" }} • ${ev.eventType}",
+                                            text = "${ev.id.ifBlank { "(pending)" }} · ${ev.eventType}",
                                             style = MaterialTheme.typography.labelSmall,
                                             color = MaterialTheme.colorScheme.primary,
                                             fontWeight = FontWeight.Bold
                                         )
                                         Text(
-                                            text = "title: \"${ev.title}\" | dateIso: ${ev.dateIso} ${ev.time24}",
+                                            text = "\"${ev.title}\" · ${ev.dateIso} ${ev.time24}",
                                             style = MaterialTheme.typography.bodySmall,
                                             fontWeight = FontWeight.SemiBold
                                         )
                                         Text(
-                                            text = "category: ${ev.categoryName} (${ev.colorHex}) | isCompleted: ${ev.isCompleted} | phone: ${ev.contactPhone.ifBlank { "none" }}",
+                                            text = "${ev.categoryName} (${ev.colorHex}) · phone: ${ev.contactPhone.ifBlank { "none" }}",
                                             style = MaterialTheme.typography.labelSmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
@@ -1072,10 +1475,11 @@ fun SyncCloudAndWidgetScreen(
             }
         }
 
-        // 3. Quick Access Home Screen Widget Preview & Refresh Card
+        // 3. Quick Access Home Screen Widget Preview & Refresh Card (sorted upcoming events!)
         Card(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(22.dp),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)),
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
         ) {
             Column(
@@ -1095,28 +1499,28 @@ fun SyncCloudAndWidgetScreen(
                         )
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
-                            text = "Home Screen Quick Widget",
+                            text = "Home Widget",
                             style = MaterialTheme.typography.titleLarge,
                             fontWeight = FontWeight.Bold
                         )
                     }
                     AssistChip(
                         onClick = onRefreshWidget,
+                        shape = RoundedCornerShape(999.dp),
                         label = { Text("Sync Widget") }
                     )
                 }
 
-                // Live Interactive Preview of the Home Screen Widget
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(20.dp))
                         .background(
                             Brush.linearGradient(
-                                colors = listOf(Color(0xFF1E213A), Color(0xFF141629))
+                                colors = listOf(Color(0xFF171C36), Color(0xFF0A0D18))
                             )
                         )
-                        .border(1.dp, Color(0xFF3A3F6B), RoundedCornerShape(20.dp))
+                        .border(1.dp, Color(0xFF2E3860), RoundedCornerShape(20.dp))
                         .padding(14.dp)
                 ) {
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -1126,7 +1530,7 @@ fun SyncCloudAndWidgetScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                text = "✨ Momento Orbit Widget",
+                                text = "✨ WishDay Calendar",
                                 color = ChampagneGold,
                                 fontWeight = FontWeight.Bold,
                                 style = MaterialTheme.typography.labelLarge
@@ -1149,7 +1553,6 @@ fun SyncCloudAndWidgetScreen(
                             }
                         }
 
-                        val upcoming3 = events.take(3)
                         if (upcoming3.isEmpty()) {
                             Text(
                                 text = "🎂 No upcoming events — Tap ＋ Add or 🎙️ Voice!",
@@ -1165,9 +1568,11 @@ fun SyncCloudAndWidgetScreen(
                                     else -> "📅"
                                 }
                                 Text(
-                                    text = "$icon ${ev.dateIso} • ${ev.title} (${ev.time24})",
+                                    text = "$icon ${ev.dateIso} · ${ev.title} (${ev.time24})",
                                     color = Color.White,
-                                    style = MaterialTheme.typography.bodyMedium
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
                         }
@@ -1176,10 +1581,11 @@ fun SyncCloudAndWidgetScreen(
             }
         }
 
-        // 4. Dark Mode & Customizable Notification Settings Card
+        // 4. Appearance & Notification Preferences Card
         Card(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(22.dp),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)),
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
         ) {
             Column(
@@ -1194,21 +1600,25 @@ fun SyncCloudAndWidgetScreen(
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
-                        text = "Dark Mode & Notification Preferences",
+                        text = "Appearance & Alerts",
                         style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.Bold
                     )
                 }
 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     ThemeMode.entries.forEach { mode ->
                         FilterChip(
                             selected = userPreferences.themeMode == mode,
                             onClick = { onThemeModeChange(mode) },
+                            shape = RoundedCornerShape(999.dp),
                             label = { Text(mode.label) },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = MaterialTheme.colorScheme.primaryContainer
+                            ),
                             modifier = Modifier.testTag("theme_mode_${mode.name.lowercase()}")
                         )
                     }
@@ -1219,7 +1629,7 @@ fun SyncCloudAndWidgetScreen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("Push Notifications for Birthdays & Events", style = MaterialTheme.typography.bodyMedium)
+                    Text("Push alerts for birthdays & events", style = MaterialTheme.typography.bodyMedium)
                     Switch(
                         checked = userPreferences.pushNotificationsEnabled,
                         onCheckedChange = onPushToggle
@@ -1231,7 +1641,7 @@ fun SyncCloudAndWidgetScreen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("Include WhatsApp Wish Shortcut in Alerts", style = MaterialTheme.typography.bodyMedium)
+                    Text("WhatsApp Wish button in notifications", style = MaterialTheme.typography.bodyMedium)
                     Switch(
                         checked = userPreferences.whatsappAutoRemind,
                         onCheckedChange = onWhatsAppRemindToggle
@@ -1240,19 +1650,21 @@ fun SyncCloudAndWidgetScreen(
 
                 OutlinedButton(
                     onClick = onTestPushNotification,
+                    shape = RoundedCornerShape(14.dp),
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("test_push_notification_button")
                 ) {
-                    Icon(Icons.Default.NotificationsActive, contentDescription = null)
+                    Icon(Icons.Default.NotificationsActive, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(modifier = Modifier.width(8.dp))
-                    Text("Send Test Birthday Push & WhatsApp Alert Now")
+                    Text("Send Test Birthday Push Alert")
                 }
 
-                HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
 
                 OutlinedButton(
                     onClick = onSignOut,
+                    shape = RoundedCornerShape(14.dp),
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("sign_out_button"),
@@ -1260,9 +1672,9 @@ fun SyncCloudAndWidgetScreen(
                         contentColor = MaterialTheme.colorScheme.error
                     )
                 ) {
-                    Icon(Icons.AutoMirrored.Filled.Logout, contentDescription = null)
+                    Icon(Icons.AutoMirrored.Filled.Logout, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(modifier = Modifier.width(8.dp))
-                    Text("Sign Out of Google Account")
+                    Text("Sign Out")
                 }
             }
         }

@@ -6,6 +6,121 @@ import com.google.firebase.firestore.DocumentId
 import com.google.firebase.firestore.IgnoreExtraProperties
 import com.google.firebase.firestore.PropertyName
 import com.google.firebase.firestore.ServerTimestamp
+import org.json.JSONArray
+import org.json.JSONObject
+import java.time.LocalDate
+import java.time.temporal.ChronoUnit
+
+private val DATE_ISO_REGEX = Regex("^[0-9]{4}-[0-9]{2}-[0-9]{2}$")
+private val TIME_24_REGEX = Regex("^([01][0-9]|2[0-3]):[0-5][0-9]$")
+
+fun todayIso(): String = LocalDate.now().toString()
+
+fun normalizeDateIso(raw: String, fallback: String = todayIso()): String {
+    val trimmed = raw.trim()
+    return if (DATE_ISO_REGEX.matches(trimmed)) {
+        try {
+            LocalDate.parse(trimmed).toString()
+        } catch (_: Exception) {
+            fallback
+        }
+    } else {
+        fallback
+    }
+}
+
+fun normalizeTime24(raw: String, fallback: String = "09:00"): String {
+    val trimmed = raw.trim().take(5)
+    return if (TIME_24_REGEX.matches(trimmed)) trimmed else fallback
+}
+
+fun computeDaysUntilNextOccurrence(
+    dateIso: String,
+    recurringYearly: Boolean,
+    today: LocalDate = LocalDate.now()
+): Long {
+    return try {
+        val parsed = LocalDate.parse(dateIso)
+        val target = if (recurringYearly) {
+            var next = parsed.withYear(today.year)
+            if (next.isBefore(today)) next = next.plusYears(1)
+            next
+        } else {
+            parsed
+        }
+        ChronoUnit.DAYS.between(today, target)
+    } catch (_: Exception) {
+        Long.MAX_VALUE
+    }
+}
+
+fun computeNextOccurrenceDate(
+    dateIso: String,
+    recurringYearly: Boolean,
+    today: LocalDate = LocalDate.now()
+): LocalDate? {
+    return try {
+        val parsed = LocalDate.parse(dateIso)
+        if (recurringYearly) {
+            var next = parsed.withYear(today.year)
+            if (next.isBefore(today)) next = next.plusYears(1)
+            next
+        } else {
+            parsed
+        }
+    } catch (_: Exception) {
+        null
+    }
+}
+
+fun sortEventsByUpcoming(
+    events: List<CalendarEvent>,
+    today: LocalDate = LocalDate.now()
+): List<CalendarEvent> {
+    return events.sortedWith(
+        compareBy<CalendarEvent>(
+            {
+                val d = computeDaysUntilNextOccurrence(it.dateIso, it.recurringYearly, today)
+                if (d < 0L) 1 else 0 // upcoming & today first, past non-recurring after
+            },
+            {
+                val d = computeDaysUntilNextOccurrence(it.dateIso, it.recurringYearly, today)
+                if (d >= 0L) d else -d
+            },
+            { it.time24 }
+        )
+    )
+}
+
+fun filterUpcomingEvents(
+    events: List<CalendarEvent>,
+    today: LocalDate = LocalDate.now()
+): List<CalendarEvent> {
+    return sortEventsByUpcoming(events, today).filter { ev ->
+        val d = computeDaysUntilNextOccurrence(ev.dateIso, ev.recurringYearly, today)
+        d in 0L..Long.MAX_VALUE
+    }
+}
+
+fun computeMilestoneLabel(
+    event: CalendarEvent,
+    referenceYear: Int = LocalDate.now().year
+): String? {
+    if (event.originYear <= 0L || referenceYear <= event.originYear) return null
+    val years = referenceYear - event.originYear
+    return when (EventType.fromString(event.eventType)) {
+        EventType.BIRTHDAY -> "Turns $years"
+        EventType.ANNIVERSARY -> "$years Yrs"
+        else -> "$years Yrs"
+    }
+}
+
+enum class CelebrationFilter(val label: String) {
+    ALL("All"),
+    BIRTHDAY("Birthdays"),
+    ANNIVERSARY("Anniversaries"),
+    EVENTS_AND_TASKS("Events & Tasks")
+}
 
 enum class EventType(val label: String, val defaultColorHex: String) {
     BIRTHDAY("Birthday", "#FF6B6B"),
@@ -33,10 +148,10 @@ data class CalendarEvent(
     @DocumentId val id: String = "",
     val userId: String = "",
     val title: String = "",
-    val dateIso: String = "2026-11-13", // YYYY-MM-DD
+    val dateIso: String = todayIso(), // YYYY-MM-DD
     val time24: String = "09:00", // HH:mm
     val eventType: String = EventType.EVENT.name,
-    val categoryId: String = "cat_event",
+    val categoryId: String = "cat_family",
     val categoryName: String = "Event",
     val colorHex: String = "#4ECDC4",
     val notes: String = "",
@@ -133,9 +248,26 @@ object DefaultCatalog {
             id = "tpl_self_bday_alert",
             title = "WhatsApp Birthday Reminder Alert",
             eventType = EventType.BIRTHDAY.name,
-            messageBody = "🔔 *Momento Orbit Reminder*: Today is *{name}*'s Birthday ({date})! Don't forget to send your wishes or call them!"
+            messageBody = "🔔 *WishDay Calendar Reminder*: Today is *{name}*'s Birthday ({date})! Don't forget to send your wishes or call them!"
         )
     )
+
+    fun resolveCategoryForType(
+        eventType: EventType,
+        categoryName: String,
+        availableCategories: List<EventCategory> = builtInCategories
+    ): EventCategory {
+        return availableCategories.firstOrNull {
+            it.name.equals(categoryName, ignoreCase = true)
+        } ?: availableCategories.firstOrNull {
+            it.name.contains(eventType.label, ignoreCase = true)
+        } ?: when (eventType) {
+            EventType.BIRTHDAY -> builtInCategories[0]
+            EventType.ANNIVERSARY -> builtInCategories[1]
+            EventType.EVENT -> builtInCategories[2]
+            EventType.TASK -> builtInCategories[5]
+        }
+    }
 
     fun formatTemplate(templateBody: String, event: CalendarEvent): String {
         val targetName = event.contactName.ifBlank {
@@ -150,5 +282,62 @@ object DefaultCatalog {
             .replace("{event}", event.title)
             .replace("{date}", event.dateIso)
             .replace("{time}", event.time24)
+    }
+
+    fun buildJsonBackup(
+        events: List<CalendarEvent>,
+        categories: List<EventCategory>,
+        templates: List<MessageTemplate>
+    ): String {
+        val root = JSONObject()
+        root.put("app", "WishDay Calendar")
+        root.put("exportedOn", todayIso())
+
+        val eventsArray = JSONArray()
+        events.forEach { ev ->
+            eventsArray.put(
+                JSONObject().apply {
+                    put("title", ev.title)
+                    put("dateIso", ev.dateIso)
+                    put("time24", ev.time24)
+                    put("eventType", ev.eventType)
+                    put("categoryName", ev.categoryName)
+                    put("colorHex", ev.colorHex)
+                    put("contactName", ev.contactName)
+                    put("contactPhone", ev.contactPhone)
+                    put("notes", ev.notes)
+                    put("whatsappTemplate", ev.whatsappTemplate)
+                    put("recurringYearly", ev.recurringYearly)
+                    put("reminderDaysBefore", ev.reminderDaysBefore)
+                    put("originYear", ev.originYear)
+                    put("isCompleted", ev.isCompleted)
+                }
+            )
+        }
+        root.put("events", eventsArray)
+
+        val customCats = JSONArray()
+        categories.filterNot { it.id.startsWith("cat_") }.forEach { cat ->
+            customCats.put(
+                JSONObject().apply {
+                    put("name", cat.name)
+                    put("colorHex", cat.colorHex)
+                }
+            )
+        }
+        root.put("customCategories", customCats)
+
+        val customTemplates = JSONArray()
+        templates.filterNot { it.id.startsWith("tpl_") }.forEach { tpl ->
+            customTemplates.put(
+                JSONObject().apply {
+                    put("title", tpl.title)
+                    put("eventType", tpl.eventType)
+                    put("messageBody", tpl.messageBody)
+                }
+            )
+        }
+        root.put("customTemplates", customTemplates)
+        return root.toString(2)
     }
 }

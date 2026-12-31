@@ -145,7 +145,7 @@ object CalendarSyncHelper {
                         buildString {
                             if (event.notes.isNotBlank()) appendLine(event.notes)
                             if (event.contactName.isNotBlank()) appendLine("Contact: ${event.contactName}")
-                            append("Synced via Momento Orbit")
+                            append("Synced via WishDay Calendar")
                         }
                     )
                     put(CalendarContract.Events.CALENDAR_ID, calId)
