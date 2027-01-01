@@ -2,14 +2,19 @@ package com.example
 
 import android.Manifest
 import android.content.Intent
+import android.graphics.Color as AndroidColor
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -27,19 +32,18 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Chat
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Cake
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloudSync
 import androidx.compose.material.icons.filled.DarkMode
+import androidx.compose.material.icons.filled.Event
 import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Search
@@ -142,6 +146,9 @@ class MainActivity : ComponentActivity() {
         configureAppCheck(this, intent)
 
         enableEdgeToEdge()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            window.isNavigationBarContrastEnforced = false
+        }
 
         widgetActionFlow.value = intent?.getStringExtra(MomentoAppWidgetProvider.EXTRA_WIDGET_ACTION)
 
@@ -151,6 +158,25 @@ class MainActivity : ComponentActivity() {
                 initialValue = com.example.data.preferences.UserPreferencesState()
             )
             val pendingWidgetAction by widgetActionFlow.collectAsStateWithLifecycle()
+            val systemDark = isSystemInDarkTheme()
+            val useDark = when (prefsState.themeMode) {
+                ThemeMode.DARK -> true
+                ThemeMode.LIGHT -> false
+                ThemeMode.SYSTEM -> systemDark
+            }
+
+            DisposableEffect(useDark) {
+                val style = if (useDark) {
+                    SystemBarStyle.dark(AndroidColor.TRANSPARENT)
+                } else {
+                    SystemBarStyle.light(AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT)
+                }
+                enableEdgeToEdge(
+                    statusBarStyle = style,
+                    navigationBarStyle = style
+                )
+                onDispose {}
+            }
 
             MomentoOrbitTheme(themeMode = prefsState.themeMode) {
                 Surface(
@@ -310,23 +336,23 @@ fun MainFeatureScreen(
                     ) {
                         Image(
                             painter = painterResource(
-                                id = R.drawable.wishday_calendar_logo_1795608301309
+                                id = R.drawable.ic_daykith_logo
                             ),
-                            contentDescription = "WishDay Calendar Logo",
+                            contentDescription = "Eventos Logo",
                             modifier = Modifier
                                 .size(34.dp)
                                 .clip(RoundedCornerShape(10.dp))
                         )
                         Column {
                             Text(
-                                text = "WishDay",
+                                text = "Eventos",
                                 style = MaterialTheme.typography.titleLarge,
                                 fontWeight = FontWeight.Bold
                             )
                             Text(
                                 text = when (currentTab) {
                                     0 -> "Calendar · $totalEventsCount saved"
-                                    1 -> "Birthdays & Anniversaries"
+                                    1 -> "Events, Birthdays & Anniversaries"
                                     2 -> "WhatsApp Wishes & AI"
                                     else -> "Sync, Cloud & Settings"
                                 },
@@ -383,7 +409,8 @@ fun MainFeatureScreen(
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.background
+                    containerColor = MaterialTheme.colorScheme.background,
+                    scrolledContainerColor = MaterialTheme.colorScheme.background
                 )
             )
         },
@@ -402,8 +429,8 @@ fun MainFeatureScreen(
                 NavigationBarItem(
                     selected = currentTab == 1,
                     onClick = { currentTab = 1 },
-                    icon = { Icon(Icons.Default.Cake, contentDescription = null) },
-                    label = { Text("Birthdays") },
+                    icon = { Icon(Icons.Default.Event, contentDescription = null) },
+                    label = { Text("Event") },
                     modifier = Modifier.testTag("nav_tab_celebrations")
                 )
                 NavigationBarItem(
@@ -423,29 +450,24 @@ fun MainFeatureScreen(
             }
         },
         floatingActionButton = {
-            Column(
-                horizontalAlignment = Alignment.End,
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 SmallFloatingActionButton(
                     onClick = { showVoiceAiModal = true },
                     containerColor = MaterialTheme.colorScheme.secondaryContainer,
                     contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                    shape = RoundedCornerShape(16.dp),
-                    modifier = Modifier.testTag("fab_voice_entry")
+                    shape = CircleShape,
+                    modifier = Modifier
+                        .size(48.dp)
+                        .testTag("fab_voice_entry")
                 ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Mic,
-                            contentDescription = "Speak to Add Event",
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("Speak", style = MaterialTheme.typography.labelLarge)
-                    }
+                    Icon(
+                        imageVector = Icons.Default.Mic,
+                        contentDescription = "Speak to Add Event",
+                        modifier = Modifier.size(22.dp)
+                    )
                 }
 
                 ExtendedFloatingActionButton(
@@ -455,10 +477,12 @@ fun MainFeatureScreen(
                     },
                     icon = { Icon(Icons.Default.Add, contentDescription = "Add Event") },
                     text = { Text("Add Event", fontWeight = FontWeight.Bold) },
-                    shape = RoundedCornerShape(18.dp),
+                    shape = RoundedCornerShape(16.dp),
                     containerColor = MaterialTheme.colorScheme.primary,
                     contentColor = MaterialTheme.colorScheme.onPrimary,
-                    modifier = Modifier.testTag("fab_add_event")
+                    modifier = Modifier
+                        .height(48.dp)
+                        .testTag("fab_add_event")
                 )
             }
         }
@@ -774,7 +798,7 @@ fun MainFeatureScreen(
                 }
             }
 
-            Spacer(modifier = Modifier.height(116.dp))
+            Spacer(modifier = Modifier.height(84.dp))
         }
     }
 

@@ -8,11 +8,16 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Bundle
 import android.provider.ContactsContract
+import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
+import android.speech.SpeechRecognizer
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -43,6 +48,7 @@ import androidx.compose.material.icons.filled.ContactPhone
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PhoneAndroid
 import androidx.compose.material.icons.filled.Schedule
@@ -67,14 +73,19 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -90,6 +101,7 @@ import com.example.data.model.MessageTemplate
 import com.example.ui.theme.parseColorHex
 import com.example.ui.viewmodel.VoiceAiState
 import java.time.LocalDate
+import java.util.Locale
 
 val CategoryPaletteHexes = listOf(
     "#FF6B7A", "#FFD166", "#3FD6C6", "#60A5FA", "#F472B6", "#B398FF", "#34D399", "#FB923C"
@@ -520,7 +532,7 @@ fun AddEditEventSheet(
                                 DatePickerDialog(
                                     context,
                                     { _, y, m, d ->
-                                        dateIso = String.format("%04d-%02d-%02d", y, m + 1, d)
+                                        dateIso = String.format(Locale.US, "%04d-%02d-%02d", y, m + 1, d)
                                     },
                                     parsed.year,
                                     parsed.monthValue - 1,
@@ -543,7 +555,7 @@ fun AddEditEventSheet(
                                 TimePickerDialog(
                                     context,
                                     { _, hourOfDay, minute ->
-                                        time24 = String.format("%02d:%02d", hourOfDay, minute)
+                                        time24 = String.format(Locale.US, "%02d:%02d", hourOfDay, minute)
                                     },
                                     h,
                                     min,
@@ -964,7 +976,33 @@ fun VoiceAiEntrySheet(
     var spokenOrTypedText by remember { mutableStateOf("") }
     var isListeningLive by remember { mutableStateOf(false) }
     var autoSaveAfterParse by remember { mutableStateOf(false) }
+    var micRmsLevel by remember { mutableFloatStateOf(0f) }
     var micStatusHint by remember { mutableStateOf("Tap the microphone to speak, or type / pick a phrase below.") }
+    val latestOnParse by rememberUpdatedState(onParseUtterance)
+    val latestSpokenText by rememberUpdatedState(spokenOrTypedText)
+
+    val speechRecognizer = remember(context) {
+        if (SpeechRecognizer.isRecognitionAvailable(context)) {
+            try {
+                SpeechRecognizer.createSpeechRecognizer(context)
+            } catch (_: Exception) {
+                null
+            }
+        } else {
+            null
+        }
+    }
+
+    DisposableEffect(speechRecognizer) {
+        onDispose {
+            try {
+                speechRecognizer?.cancel()
+                speechRecognizer?.destroy()
+            } catch (_: Exception) {
+                // Safe cleanup
+            }
+        }
+    }
 
     fun buildCalendarEventFromParsed(p: com.example.data.model.ParsedNaturalLanguageEvent): CalendarEvent {
         val resolvedCat = DefaultCatalog.resolveCategoryForType(
@@ -992,7 +1030,7 @@ fun VoiceAiEntrySheet(
     }
 
     // If user clicked "Extract & Save", automatically save once AI finishes parsing
-    androidx.compose.runtime.LaunchedEffect(voiceAiState, autoSaveAfterParse) {
+    LaunchedEffect(voiceAiState, autoSaveAfterParse) {
         if (autoSaveAfterParse && voiceAiState is VoiceAiState.Parsed) {
             autoSaveAfterParse = false
             onConfirmParsedEvent(buildCalendarEventFromParsed(voiceAiState.result))
@@ -1003,31 +1041,168 @@ fun VoiceAiEntrySheet(
         contract = ActivityResultContracts.StartActivityForResult()
     ) { result ->
         isListeningLive = false
+        micRmsLevel = 0f
         if (result.resultCode == Activity.RESULT_OK) {
             val matches = result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
-            val best = matches?.firstOrNull().orEmpty()
+            val best = matches?.firstOrNull { it.isNotBlank() }.orEmpty().trim()
             if (best.isNotBlank()) {
                 spokenOrTypedText = best
                 micStatusHint = "Heard: \"$best\" — extracting event..."
-                onParseUtterance(best)
+                latestOnParse(best)
+            } else {
+                micStatusHint = "Didn't catch any words. Tap the mic and speak clearly, or type below."
             }
         } else {
-            micStatusHint = "Voice dialog closed. You can also type or tap a sample phrase below!"
+            micStatusHint = "Voice capture cancelled. Tap mic to retry, or type below."
+        }
+    }
+
+    fun buildSpeechIntent(): Intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+        putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+        putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault().toLanguageTag())
+        putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, context.packageName)
+        putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+        putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 5)
+        putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 2000L)
+        putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 1500L)
+        putExtra(RecognizerIntent.EXTRA_PROMPT, "Say e.g. 'Add Mom's birthday on May 14 at 9 AM'")
+    }
+
+    fun launchSystemSpeechDialog() {
+        try {
+            isListeningLive = true
+            micStatusHint = "Opening device voice input..."
+            speechRecognizerLauncher.launch(buildSpeechIntent())
+        } catch (_: Exception) {
+            isListeningLive = false
+            micRmsLevel = 0f
+            micStatusHint = "No speech recognition service found on this device — type or tap a sample phrase below."
         }
     }
 
     fun startSpeechCapture() {
-        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-            putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
-            putExtra(RecognizerIntent.EXTRA_PROMPT, "Say e.g. 'Add Mom's birthday on May 14 at 9 AM'")
+        if (isListeningLive && speechRecognizer != null) {
+            try {
+                speechRecognizer.stopListening()
+            } catch (_: Exception) {
+                isListeningLive = false
+            }
+            val captured = latestSpokenText.trim()
+            if (captured.isNotBlank()) {
+                micStatusHint = "Processing: \"$captured\"..."
+                latestOnParse(captured)
+            } else {
+                isListeningLive = false
+                micStatusHint = "Stopped listening. Tap mic to try again."
+            }
+            return
         }
+
+        if (speechRecognizer == null) {
+            launchSystemSpeechDialog()
+            return
+        }
+
+        speechRecognizer.setRecognitionListener(object : RecognitionListener {
+            override fun onReadyForSpeech(params: Bundle?) {
+                isListeningLive = true
+                micStatusHint = "Listening live... speak now (tap mic again when done)."
+            }
+
+            override fun onBeginningOfSpeech() {
+                micStatusHint = "Hearing you... keep speaking!"
+            }
+
+            override fun onRmsChanged(rmsdB: Float) {
+                micRmsLevel = ((rmsdB + 2f) / 12f).coerceIn(0f, 1f)
+            }
+
+            override fun onBufferReceived(buffer: ByteArray?) {}
+
+            override fun onEndOfSpeech() {
+                isListeningLive = false
+                micRmsLevel = 0f
+                micStatusHint = "Finishing transcription..."
+            }
+
+            override fun onError(error: Int) {
+                isListeningLive = false
+                micRmsLevel = 0f
+                val captured = latestSpokenText.trim()
+                when (error) {
+                    SpeechRecognizer.ERROR_NO_MATCH -> {
+                        if (captured.isNotBlank()) {
+                            micStatusHint = "Captured: \"$captured\" — extracting event..."
+                            latestOnParse(captured)
+                        } else {
+                            micStatusHint = "Couldn't catch that. Tap mic and speak closer, or type below."
+                        }
+                    }
+                    SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> {
+                        micStatusHint = "No speech heard. Tap the mic and try again."
+                    }
+                    SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> {
+                        micStatusHint = "Microphone permission is required. Enable it in Settings."
+                    }
+                    SpeechRecognizer.ERROR_AUDIO -> {
+                        micStatusHint = "Audio recording error. Check if another app is using the mic."
+                    }
+                    SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT -> {
+                        micStatusHint = "Speech needs a network connection (or offline speech pack). Opening system voice..."
+                        launchSystemSpeechDialog()
+                    }
+                    SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> {
+                        try {
+                            speechRecognizer.cancel()
+                        } catch (_: Exception) {
+                        }
+                        micStatusHint = "Voice engine was busy. Tap mic again to retry."
+                    }
+                    SpeechRecognizer.ERROR_CLIENT -> {
+                        launchSystemSpeechDialog()
+                    }
+                    else -> {
+                        micStatusHint = "Voice input unavailable (code $error). Try typing or tap a sample phrase."
+                    }
+                }
+            }
+
+            override fun onResults(results: Bundle?) {
+                isListeningLive = false
+                micRmsLevel = 0f
+                val matches = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                val best = matches?.firstOrNull { it.isNotBlank() }.orEmpty().trim()
+                    .ifBlank { latestSpokenText.trim() }
+                if (best.isNotBlank()) {
+                    spokenOrTypedText = best
+                    micStatusHint = "Heard: \"$best\" — extracting event..."
+                    latestOnParse(best)
+                } else {
+                    micStatusHint = "Didn't catch any words. Tap mic to try again."
+                }
+            }
+
+            override fun onPartialResults(partialResults: Bundle?) {
+                val partial = partialResults
+                    ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                    ?.firstOrNull { it.isNotBlank() }
+                    .orEmpty()
+                if (partial.isNotBlank()) {
+                    spokenOrTypedText = partial
+                    micStatusHint = "Hearing: \"$partial\""
+                }
+            }
+
+            override fun onEvent(eventType: Int, params: Bundle?) {}
+        })
+
         try {
             isListeningLive = true
-            speechRecognizerLauncher.launch(intent)
+            micStatusHint = "Starting microphone..."
+            speechRecognizer.startListening(buildSpeechIntent())
         } catch (_: Exception) {
             isListeningLive = false
-            micStatusHint = "No voice engine found on this device — tap a sample phrase or type below!"
+            launchSystemSpeechDialog()
         }
     }
 
@@ -1041,8 +1216,20 @@ fun VoiceAiEntrySheet(
         }
     }
 
+    val animatedMicScale by animateFloatAsState(
+        targetValue = if (isListeningLive) 1.06f + (micRmsLevel * 0.22f) else 1f,
+        animationSpec = tween(durationMillis = 120),
+        label = "micPulseScale"
+    )
+
     ModalBottomSheet(
-        onDismissRequest = onDismiss,
+        onDismissRequest = {
+            try {
+                speechRecognizer?.cancel()
+            } catch (_: Exception) {
+            }
+            onDismiss()
+        },
         sheetState = sheetState,
         containerColor = MaterialTheme.colorScheme.surface
     ) {
@@ -1072,7 +1259,13 @@ fun VoiceAiEntrySheet(
                         fontWeight = FontWeight.Bold
                     )
                 }
-                IconButton(onClick = onDismiss) {
+                IconButton(onClick = {
+                    try {
+                        speechRecognizer?.cancel()
+                    } catch (_: Exception) {
+                    }
+                    onDismiss()
+                }) {
                     Icon(Icons.Default.Close, contentDescription = "Close")
                 }
             }
@@ -1080,6 +1273,10 @@ fun VoiceAiEntrySheet(
             Box(
                 modifier = Modifier
                     .size(84.dp)
+                    .graphicsLayer {
+                        scaleX = animatedMicScale
+                        scaleY = animatedMicScale
+                    }
                     .clip(CircleShape)
                     .background(
                         if (isListeningLive) {
@@ -1104,8 +1301,8 @@ fun VoiceAiEntrySheet(
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
-                    imageVector = Icons.Default.Mic,
-                    contentDescription = "Tap to Speak",
+                    imageVector = if (isListeningLive) Icons.Default.GraphicEq else Icons.Default.Mic,
+                    contentDescription = if (isListeningLive) "Stop Listening" else "Tap to Speak",
                     tint = if (isListeningLive) {
                         MaterialTheme.colorScheme.onPrimary
                     } else {
@@ -1113,6 +1310,31 @@ fun VoiceAiEntrySheet(
                     },
                     modifier = Modifier.size(38.dp)
                 )
+            }
+
+            if (speechRecognizer != null) {
+                TextButton(
+                    onClick = {
+                        val hasPerm = ContextCompat.checkSelfPermission(
+                            context,
+                            Manifest.permission.RECORD_AUDIO
+                        ) == PackageManager.PERMISSION_GRANTED
+                        if (hasPerm) {
+                            try {
+                                speechRecognizer.cancel()
+                            } catch (_: Exception) {
+                            }
+                            launchSystemSpeechDialog()
+                        } else {
+                            recordAudioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                        }
+                    }
+                ) {
+                    Text(
+                        text = "Use system voice dialog instead",
+                        style = MaterialTheme.typography.labelMedium
+                    )
+                }
             }
 
             Text(

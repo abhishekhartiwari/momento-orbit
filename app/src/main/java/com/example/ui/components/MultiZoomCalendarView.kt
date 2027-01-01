@@ -98,17 +98,86 @@ import java.time.format.DateTimeFormatter
 import java.time.format.TextStyle
 import java.util.Locale
 
+/**
+ * Pre-indexed event lookup table built once in O(E) time so calendar grids
+ * (12M = ~365 cells, 4M = ~120 cells, 1M = ~31 cells) look up events per day
+ * in O(1) without repeated filtering or Locale-sensitive String.format calls.
+ */
+private class CalendarEventIndex(events: List<CalendarEvent>) {
+    private val exactByIso = HashMap<String, MutableList<CalendarEvent>>()
+    private val recurringByMonthDay = HashMap<String, MutableList<CalendarEvent>>()
+    private val exactByYearMonth = HashMap<String, MutableList<CalendarEvent>>()
+    private val recurringByMonth = HashMap<Int, MutableList<CalendarEvent>>()
+
+    init {
+        for (ev in events) {
+            val iso = ev.dateIso
+            exactByIso.getOrPut(iso) { mutableListOf() }.add(ev)
+            if (iso.length >= 7) {
+                exactByYearMonth.getOrPut(iso.substring(0, 7)) { mutableListOf() }.add(ev)
+            }
+            if (ev.recurringYearly && iso.length == 10) {
+                recurringByMonthDay.getOrPut(iso.substring(5, 10)) { mutableListOf() }.add(ev)
+                val month = iso.substring(5, 7).toIntOrNull()
+                if (month != null) {
+                    recurringByMonth.getOrPut(month) { mutableListOf() }.add(ev)
+                }
+            }
+        }
+    }
+
+    fun eventsForDate(date: LocalDate): List<CalendarEvent> {
+        val iso = date.toString()
+        val exact = exactByIso[iso]
+        val recurring = recurringByMonthDay[iso.substring(5, 10)]
+        if (exact == null && recurring == null) return emptyList()
+        if (exact != null && recurring == null) return exact
+        if (exact == null && recurring != null) return recurring
+        val merged = ArrayList<CalendarEvent>(exact!!.size + recurring!!.size)
+        val seenIds = HashSet<String>(exact.size)
+        for (ev in exact) {
+            merged.add(ev)
+            if (ev.id.isNotEmpty()) seenIds.add(ev.id)
+        }
+        for (ev in recurring) {
+            if ((ev.id.isEmpty() || ev.id !in seenIds) && ev.dateIso != iso) {
+                merged.add(ev)
+            }
+        }
+        return merged
+    }
+
+    fun eventsForYearMonth(yearMonth: YearMonth): List<CalendarEvent> {
+        val key = yearMonth.toString() // YYYY-MM
+        val exact = exactByYearMonth[key]
+        val recurring = recurringByMonth[yearMonth.monthValue]
+        if (exact == null && recurring == null) return emptyList()
+        if (exact != null && recurring == null) return exact
+        if (exact == null && recurring != null) return recurring
+        val merged = ArrayList<CalendarEvent>(exact!!.size + recurring!!.size)
+        val seen = HashSet<CalendarEvent>(exact.size)
+        for (ev in exact) {
+            merged.add(ev)
+            seen.add(ev)
+        }
+        for (ev in recurring) {
+            if (ev !in seen) merged.add(ev)
+        }
+        return merged
+    }
+}
+
 fun eventsMatchingDate(events: List<CalendarEvent>, date: LocalDate): List<CalendarEvent> {
     val iso = date.toString()
-    val monthDay = String.format("-%02d-%02d", date.monthValue, date.dayOfMonth)
+    val monthDay = iso.substring(4, 10) // "-MM-dd"
     return events.filter { ev ->
         ev.dateIso == iso || (ev.recurringYearly && ev.dateIso.endsWith(monthDay))
     }
 }
 
 fun eventsMatchingYearMonth(events: List<CalendarEvent>, yearMonth: YearMonth): List<CalendarEvent> {
-    val ymPrefix = String.format("%04d-%02d-", yearMonth.year, yearMonth.monthValue)
-    val monthToken = String.format("-%02d-", yearMonth.monthValue)
+    val ymPrefix = "${yearMonth}-"
+    val monthToken = ymPrefix.substring(4, 8) // "-MM-"
     return events.filter { ev ->
         ev.dateIso.startsWith(ymPrefix) || (ev.recurringYearly && ev.dateIso.contains(monthToken))
     }
@@ -140,6 +209,10 @@ fun MultiZoomCalendarSection(
     onSeedSampleData: () -> Unit
 ) {
     var cumulativeZoom by remember { mutableFloatStateOf(1f) }
+    val eventIndex = remember(events) { CalendarEventIndex(events) }
+    val selectedDateEvents = remember(eventIndex, selectedDate) {
+        eventIndex.eventsForDate(selectedDate)
+    }
     val nextCelebration = remember(events) {
         val upcoming = filterUpcomingEvents(events)
         upcoming.firstOrNull {
@@ -238,7 +311,7 @@ fun MultiZoomCalendarSection(
                         shadowElevation = if (isSelected) 3.dp else 0.dp
                     ) {
                         Row(
-                            modifier = Modifier.padding(vertical = 8.dp, horizontal = 6.dp),
+                            modifier = Modifier.padding(vertical = 6.dp, horizontal = 6.dp),
                             horizontalArrangement = Arrangement.Center,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
@@ -404,7 +477,7 @@ fun MultiZoomCalendarSection(
             when (mode) {
                 CalendarZoomMode.YEAR_12 -> Year12MonthsGrid(
                     year = currentYearMonth.year,
-                    events = events,
+                    eventIndex = eventIndex,
                     onMonthClick = onSelectMonthAndExpand,
                     onDateClickAndExpand = { date ->
                         onSelectDate(date, false)
@@ -414,7 +487,7 @@ fun MultiZoomCalendarSection(
                 CalendarZoomMode.QUARTER_4 -> Quarter4MonthsGrid(
                     startYearMonth = currentYearMonth,
                     selectedDate = selectedDate,
-                    events = events,
+                    eventIndex = eventIndex,
                     onMonthClick = onSelectMonthAndExpand,
                     onDateClick = { date ->
                         onSelectDate(date, false)
@@ -424,13 +497,13 @@ fun MultiZoomCalendarSection(
                 CalendarZoomMode.MONTH_1 -> SingleMonthExpandedView(
                     yearMonth = currentYearMonth,
                     selectedDate = selectedDate,
-                    events = events,
+                    eventIndex = eventIndex,
                     onSelectDate = { date -> onSelectDate(date, false) },
                     onZoomIntoDate = { date -> onSelectDate(date, true) }
                 )
                 CalendarZoomMode.DAY_DETAIL -> DayZoomDetailedView(
                     date = selectedDate,
-                    events = eventsMatchingDate(events, selectedDate),
+                    events = selectedDateEvents,
                     onAddEventForDate = { onAddEventForDate(selectedDate) },
                     onEditEvent = onEditEvent,
                     onDeleteEvent = onDeleteEvent,
@@ -448,7 +521,7 @@ fun MultiZoomCalendarSection(
             Spacer(modifier = Modifier.height(14.dp))
             DailyExpandedTasksAndEventsSection(
                 selectedDate = selectedDate,
-                dayEvents = eventsMatchingDate(events, selectedDate),
+                dayEvents = selectedDateEvents,
                 allEventsEmpty = totalEventsCount == 0,
                 onZoomToDay = { onSelectDate(selectedDate, true) },
                 onAddEventForDate = { onAddEventForDate(selectedDate) },
@@ -508,22 +581,22 @@ private fun NextCelebrationHeroCard(
                         )
                     )
                 )
-                .padding(horizontal = 14.dp, vertical = 12.dp)
+                .padding(horizontal = 12.dp, vertical = 10.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Box(
                     modifier = Modifier
-                        .size(46.dp)
-                        .clip(RoundedCornerShape(14.dp))
+                        .size(42.dp)
+                        .clip(RoundedCornerShape(12.dp))
                         .background(accent.copy(alpha = 0.22f))
-                        .border(1.dp, accent.copy(alpha = 0.45f), RoundedCornerShape(14.dp)),
+                        .border(1.dp, accent.copy(alpha = 0.45f), RoundedCornerShape(12.dp)),
                     contentAlignment = Alignment.Center
                 ) {
-                    Text(text = emoji, fontSize = 22.sp)
+                    Text(text = emoji, fontSize = 20.sp)
                 }
 
                 Column(modifier = Modifier.weight(1f)) {
@@ -556,9 +629,9 @@ private fun NextCelebrationHeroCard(
                         text = event.title,
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
-                        maxLines = 1,
+                        maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(top = 3.dp)
+                        modifier = Modifier.padding(top = 2.dp)
                     )
                     Text(
                         text = nextDate?.format(DateTimeFormatter.ofPattern("EEE, MMM d"))?.let {
@@ -604,7 +677,7 @@ private fun NextCelebrationHeroCard(
 @Composable
 private fun Year12MonthsGrid(
     year: Int,
-    events: List<CalendarEvent>,
+    eventIndex: CalendarEventIndex,
     onMonthClick: (YearMonth) -> Unit,
     onDateClickAndExpand: (LocalDate) -> Unit
 ) {
@@ -638,10 +711,11 @@ private fun Year12MonthsGrid(
                 for (col in 0 until 3) {
                     val monthNum = row * 3 + col + 1
                     val ym = YearMonth.of(year, monthNum)
-                    val monthEvents = eventsMatchingYearMonth(events, ym)
+                    val monthEvents = eventIndex.eventsForYearMonth(ym)
                     MiniMonthCard(
                         yearMonth = ym,
                         monthEvents = monthEvents,
+                        eventIndex = eventIndex,
                         compact = true,
                         onDateClick = { clickedDate -> onDateClickAndExpand(clickedDate) },
                         modifier = Modifier
@@ -659,7 +733,7 @@ private fun Year12MonthsGrid(
 private fun Quarter4MonthsGrid(
     startYearMonth: YearMonth,
     selectedDate: LocalDate,
-    events: List<CalendarEvent>,
+    eventIndex: CalendarEventIndex,
     onMonthClick: (YearMonth) -> Unit,
     onDateClick: (LocalDate) -> Unit
 ) {
@@ -693,10 +767,11 @@ private fun Quarter4MonthsGrid(
                 for (col in 0 until 2) {
                     val offset = row * 2 + col
                     val ym = startYearMonth.plusMonths(offset.toLong())
-                    val monthEvents = eventsMatchingYearMonth(events, ym)
+                    val monthEvents = eventIndex.eventsForYearMonth(ym)
                     MiniMonthCard(
                         yearMonth = ym,
                         monthEvents = monthEvents,
+                        eventIndex = eventIndex,
                         compact = false,
                         selectedDate = selectedDate,
                         onDateClick = onDateClick,
@@ -715,6 +790,7 @@ private fun Quarter4MonthsGrid(
 private fun MiniMonthCard(
     yearMonth: YearMonth,
     monthEvents: List<CalendarEvent>,
+    eventIndex: CalendarEventIndex,
     compact: Boolean,
     modifier: Modifier = Modifier,
     selectedDate: LocalDate? = null,
@@ -798,7 +874,7 @@ private fun MiniMonthCard(
                         val dayNum = cellIndex - firstDayOfWeek + 1
                         if (dayNum in 1..daysInMonth) {
                             val date = yearMonth.atDay(dayNum)
-                            val dayEvs = eventsMatchingDate(monthEvents, date)
+                            val dayEvs = eventIndex.eventsForDate(date)
                             val isSelected = selectedDate == date
                             val isToday = date == today
                             val firstColor = dayEvs.firstOrNull()?.let { parseColorHex(it.colorHex) }
@@ -856,7 +932,7 @@ private fun MiniMonthCard(
 private fun SingleMonthExpandedView(
     yearMonth: YearMonth,
     selectedDate: LocalDate,
-    events: List<CalendarEvent>,
+    eventIndex: CalendarEventIndex,
     onSelectDate: (LocalDate) -> Unit,
     onZoomIntoDate: (LocalDate) -> Unit
 ) {
@@ -872,7 +948,7 @@ private fun SingleMonthExpandedView(
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
     ) {
-        Column(modifier = Modifier.padding(12.dp)) {
+        Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween
@@ -893,7 +969,7 @@ private fun SingleMonthExpandedView(
                 }
             }
 
-            Spacer(modifier = Modifier.height(8.dp))
+            Spacer(modifier = Modifier.height(6.dp))
 
             val firstDayOffset = yearMonth.atDay(1).dayOfWeek.value % 7
             val daysInMonth = yearMonth.lengthOfMonth()
@@ -904,7 +980,7 @@ private fun SingleMonthExpandedView(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(vertical = 2.5.dp),
+                        .padding(vertical = 1.5.dp),
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     for (col in 0 until 7) {
@@ -912,7 +988,7 @@ private fun SingleMonthExpandedView(
                         val dayNum = cellIdx - firstDayOffset + 1
                         if (dayNum in 1..daysInMonth) {
                             val date = yearMonth.atDay(dayNum)
-                            val dayEvents = eventsMatchingDate(events, date)
+                            val dayEvents = eventIndex.eventsForDate(date)
                             val isSelected = date == selectedDate
                             val isToday = date == today
 
@@ -923,7 +999,7 @@ private fun SingleMonthExpandedView(
                                 isToday = isToday,
                                 modifier = Modifier
                                     .weight(1f)
-                                    .aspectRatio(0.8f)
+                                    .aspectRatio(1.05f)
                                     .testTag("calendar_day_$date"),
                                 onClick = {
                                     if (isSelected) {
@@ -937,14 +1013,14 @@ private fun SingleMonthExpandedView(
                             Spacer(
                                 modifier = Modifier
                                     .weight(1f)
-                                    .aspectRatio(0.8f)
+                                    .aspectRatio(1.05f)
                             )
                         }
                     }
                 }
             }
 
-            Spacer(modifier = Modifier.height(10.dp))
+            Spacer(modifier = Modifier.height(8.dp))
 
             // Legend row for visual cue icons under dates
             Surface(
@@ -1001,7 +1077,7 @@ private fun MonthDayCell(
                 }
             )
             .clickable { onClick() }
-            .padding(vertical = 5.dp, horizontal = 2.dp),
+            .padding(vertical = 3.dp, horizontal = 2.dp),
         contentAlignment = Alignment.TopCenter
     ) {
         Column(
@@ -1281,23 +1357,30 @@ private fun DailyExpandedTasksAndEventsSection(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Column {
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(end = 8.dp)
+            ) {
                 Text(
                     text = selectedDate.format(DateTimeFormatter.ofPattern("EEEE, MMM d")),
                     style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
                 Text(
                     text = if (dayEvents.isEmpty()) "No items scheduled" else "${dayEvents.size} scheduled",
                     style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1
                 )
             }
 
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 AssistChip(
                     onClick = onZoomToDay,
-                    label = { Text("Timeline") },
+                    label = { Text("Timeline", maxLines = 1) },
                     shape = RoundedCornerShape(999.dp),
                     leadingIcon = {
                         Icon(
@@ -1309,7 +1392,7 @@ private fun DailyExpandedTasksAndEventsSection(
                 )
                 AssistChip(
                     onClick = onAddEventForDate,
-                    label = { Text("+ Add") },
+                    label = { Text("+ Add", maxLines = 1) },
                     shape = RoundedCornerShape(999.dp)
                 )
             }

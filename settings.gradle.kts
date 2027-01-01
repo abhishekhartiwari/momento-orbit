@@ -22,6 +22,6 @@ dependencyResolutionManagement {
   }
 }
 
-rootProject.name = "WishDay Calendar"
+rootProject.name = "Daykith"
 
 include(":app")

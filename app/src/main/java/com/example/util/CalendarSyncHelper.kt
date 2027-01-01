@@ -84,7 +84,7 @@ object CalendarSyncHelper {
 
                         val zoned = Instant.ofEpochMilli(dtStart).atZone(ZoneId.systemDefault())
                         val dateIso = zoned.toLocalDate().format(DateTimeFormatter.ISO_LOCAL_DATE)
-                        val time24 = String.format("%02d:%02d", zoned.hour, zoned.minute)
+                        val time24 = String.format(java.util.Locale.US, "%02d:%02d", zoned.hour, zoned.minute)
 
                         val lowerTitle = rawTitle.lowercase()
                         val eventType = when {
@@ -145,7 +145,7 @@ object CalendarSyncHelper {
                         buildString {
                             if (event.notes.isNotBlank()) appendLine(event.notes)
                             if (event.contactName.isNotBlank()) appendLine("Contact: ${event.contactName}")
-                            append("Synced via WishDay Calendar")
+                            append("Synced via Eventos")
                         }
                     )
                     put(CalendarContract.Events.CALENDAR_ID, calId)

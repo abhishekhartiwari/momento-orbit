@@ -29,7 +29,7 @@ class ExampleRobolectricTest {
     fun `read string from context`() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val appName = context.getString(R.string.app_name)
-        assertEquals("WishDay Calendar", appName)
+        assertEquals("Eventos", appName)
     }
 
     @Test
@@ -102,7 +102,31 @@ class ExampleRobolectricTest {
             categories = DefaultCatalog.builtInCategories,
             templates = DefaultCatalog.builtInTemplates
         )
-        assertTrue(json.contains("WishDay Calendar"))
+        assertTrue(json.contains("Eventos"))
         assertTrue(json.contains("Test Bday"))
+    }
+
+    @Test
+    fun `VoiceAiParser parseLocally extracts birthday date time and origin year`() {
+        val refDate = LocalDate.of(2027, 1, 1)
+        val parser = com.example.data.ai.VoiceAiParser()
+
+        val bday = parser.parseLocally("Add Ananya's birthday on December 18th born in 1999 at 9 AM", refDate)
+        assertEquals(EventType.BIRTHDAY, bday.eventType)
+        assertEquals("Ananya", bday.contactName)
+        assertEquals("2027-12-18", bday.dateIso)
+        assertEquals("09:00", bday.time24)
+        assertEquals(1999, bday.originYear)
+        assertTrue(bday.recurringYearly)
+
+        val anniv = parser.parseLocally("Parents' 30th wedding anniversary dinner tomorrow at 7:30 PM", refDate)
+        assertEquals(EventType.ANNIVERSARY, anniv.eventType)
+        assertEquals("2027-01-02", anniv.dateIso)
+        assertEquals("19:30", anniv.time24)
+        assertEquals(1997, anniv.originYear)
+
+        val task = parser.parseLocally("Buy birthday cake and flowers at 4 PM", refDate)
+        assertEquals(EventType.TASK, task.eventType)
+        assertEquals("16:00", task.time24)
     }
 }

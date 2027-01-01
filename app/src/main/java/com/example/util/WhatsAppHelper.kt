@@ -61,7 +61,7 @@ object WhatsAppHelper {
             event
         )
         val reminderText = buildString {
-            appendLine("🔔 *WishDay Calendar Reminder*")
+            appendLine("🔔 *Eventos Reminder*")
             appendLine("📌 *${event.title}* (${event.categoryName})")
             appendLine("📅 Date: ${event.dateIso} at ${event.time24}")
             if (event.originYear > 0) {

@@ -248,7 +248,7 @@ object DefaultCatalog {
             id = "tpl_self_bday_alert",
             title = "WhatsApp Birthday Reminder Alert",
             eventType = EventType.BIRTHDAY.name,
-            messageBody = "🔔 *WishDay Calendar Reminder*: Today is *{name}*'s Birthday ({date})! Don't forget to send your wishes or call them!"
+            messageBody = "🔔 *Eventos Reminder*: Today is *{name}*'s Birthday ({date})! Don't forget to send your wishes or call them!"
         )
     )
 
@@ -290,7 +290,7 @@ object DefaultCatalog {
         templates: List<MessageTemplate>
     ): String {
         val root = JSONObject()
-        root.put("app", "WishDay Calendar")
+        root.put("app", "Eventos")
         root.put("exportedOn", todayIso())
 
         val eventsArray = JSONArray()

@@ -1,8 +1,89 @@
 <?xml version="1.0" encoding="utf-8"?>
-<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
-    <item
-        android:width="66dp"
-        android:height="66dp"
-        android:drawable="@drawable/wishday_calendar_logo_1795608301309"
-        android:gravity="center" />
-</layer-list>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Back half of tilted golden orbit -->
+    <path
+        android:fillColor="@android:color/transparent"
+        android:pathData="M24,62 C20,50 36,36 58,34 C76,32 88,39 85,50"
+        android:strokeAlpha="0.45"
+        android:strokeColor="#FFD166"
+        android:strokeLineCap="round"
+        android:strokeWidth="2.8" />
+
+    <!-- Rounded Calendar Card Base -->
+    <path
+        android:pathData="M39,35 L69,35 C74,35 78,39 78,44 L78,69 C78,74 74,78 69,78 L39,78 C34,78 30,74 30,69 L30,44 C30,39 34,35 39,35 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:endX="78"
+                android:endY="78"
+                android:startX="30"
+                android:startY="35"
+                android:type="linear">
+                <item android:color="#FFFFFF" android:offset="0.0" />
+                <item android:color="#E7ECFF" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Calendar Top Header Band -->
+    <path
+        android:pathData="M39,35 L69,35 C74,35 78,39 78,44 L78,47 L30,47 L30,44 C30,39 34,35 39,35 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:endX="78"
+                android:endY="41"
+                android:startX="30"
+                android:startY="41"
+                android:type="linear">
+                <item android:color="#FF6B7A" android:offset="0.0" />
+                <item android:color="#FFB347" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Binding Rings -->
+    <path
+        android:fillColor="#FFD166"
+        android:pathData="M43,29 L43,29 C45,29 46.5,30.5 46.5,32.5 L46.5,37.5 C46.5,39.5 45,41 43,41 C41,41 39.5,39.5 39.5,37.5 L39.5,32.5 C39.5,30.5 41,29 43,29 Z" />
+    <path
+        android:fillColor="#3FD6C6"
+        android:pathData="M65,29 L65,29 C67,29 68.5,30.5 68.5,32.5 L68.5,37.5 C68.5,39.5 67,41 65,41 C63,41 61.5,39.5 61.5,37.5 L61.5,32.5 C61.5,30.5 63,29 65,29 Z" />
+
+    <!-- 4-Point Celebration Spark Star inside calendar -->
+    <path
+        android:pathData="M54,51 C55.1,56.8 57.2,58.9 63,60 C57.2,61.1 55.1,63.2 54,69 C52.9,63.2 50.8,61.1 45,60 C50.8,58.9 52.9,56.8 54,51 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:endX="63"
+                android:endY="69"
+                android:startX="45"
+                android:startY="51"
+                android:type="linear">
+                <item android:color="#27326B" android:offset="0.0" />
+                <item android:color="#FF6B7A" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Front half of tilted golden orbit -->
+    <path
+        android:fillColor="@android:color/transparent"
+        android:pathData="M85,50 C88,61 73,74 52,78 C36,81 26,72 24,62"
+        android:strokeColor="#FFD166"
+        android:strokeLineCap="round"
+        android:strokeWidth="3.1" />
+
+    <!-- Orbiting companion dots (kith & kin!) -->
+    <path
+        android:fillColor="#3FD6C6"
+        android:pathData="M82,45m-4.2,0a4.2,4.2 0,1 1,8.4 0a4.2,4.2 0,1 1,-8.4 0" />
+    <path
+        android:fillColor="#FF6B7A"
+        android:pathData="M28,67m-3.6,0a3.6,3.6 0,1 1,7.2 0a3.6,3.6 0,1 1,-7.2 0" />
+</vector>

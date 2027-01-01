@@ -1,0 +1,103 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="48dp"
+    android:height="48dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Rounded square app icon container -->
+    <path android:pathData="M24,0 L84,0 C97.25,0 108,10.75 108,24 L108,84 C108,97.25 97.25,108 84,108 L24,108 C10.75,108 0,97.25 0,84 L0,24 C0,10.75 10.75,0 24,0 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:centerX="54"
+                android:centerY="42"
+                android:gradientRadius="84"
+                android:type="radial">
+                <item android:color="#2C387A" android:offset="0.0" />
+                <item android:color="#151B3B" android:offset="0.62" />
+                <item android:color="#0A0D1A" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Tilted golden back orbit -->
+    <path
+        android:fillColor="@android:color/transparent"
+        android:pathData="M15,64 C10,48 30,30 58,27 C80,24 96,34 92,48"
+        android:strokeAlpha="0.45"
+        android:strokeColor="#FFD166"
+        android:strokeLineCap="round"
+        android:strokeWidth="3.5" />
+
+    <!-- Calendar card -->
+    <path
+        android:pathData="M34,29 L74,29 C80.5,29 85,33.5 85,40 L85,72 C85,78.5 80.5,83 74,83 L34,83 C27.5,83 23,78.5 23,72 L23,40 C23,33.5 27.5,29 34,29 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:endX="85"
+                android:endY="83"
+                android:startX="23"
+                android:startY="29"
+                android:type="linear">
+                <item android:color="#FFFFFF" android:offset="0.0" />
+                <item android:color="#E5EBFF" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Header bar -->
+    <path
+        android:pathData="M34,29 L74,29 C80.5,29 85,33.5 85,40 L85,44 L23,44 L23,40 C23,33.5 27.5,29 34,29 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:endX="85"
+                android:endY="36"
+                android:startX="23"
+                android:startY="36"
+                android:type="linear">
+                <item android:color="#FF6B7A" android:offset="0.0" />
+                <item android:color="#FFB347" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Binding rings -->
+    <path
+        android:fillColor="#FFD166"
+        android:pathData="M39,21 C41.5,21 43.5,23 43.5,25.5 L43.5,32.5 C43.5,35 41.5,37 39,37 C36.5,37 34.5,35 34.5,32.5 L34.5,25.5 C34.5,23 36.5,21 39,21 Z" />
+    <path
+        android:fillColor="#3FD6C6"
+        android:pathData="M69,21 C71.5,21 73.5,23 73.5,25.5 L73.5,32.5 C73.5,35 71.5,37 69,37 C66.5,37 64.5,35 64.5,32.5 L64.5,25.5 C64.5,23 66.5,21 69,21 Z" />
+
+    <!-- Center 4-point spark star -->
+    <path
+        android:pathData="M54,50 C55.5,57.4 58.1,60.0 65.5,61.5 C58.1,63.0 55.5,65.6 54,73 C52.5,65.6 49.9,63.0 42.5,61.5 C49.9,60.0 52.5,57.4 54,50 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:endX="65.5"
+                android:endY="73"
+                android:startX="42.5"
+                android:startY="50"
+                android:type="linear">
+                <item android:color="#27326B" android:offset="0.0" />
+                <item android:color="#FF6B7A" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Tilted golden front orbit -->
+    <path
+        android:fillColor="@android:color/transparent"
+        android:pathData="M92,48 C96,62 77,78 51,83 C31,87 18,77 15,64"
+        android:strokeColor="#FFD166"
+        android:strokeLineCap="round"
+        android:strokeWidth="4.0" />
+
+    <!-- Companion dots -->
+    <path
+        android:fillColor="#3FD6C6"
+        android:pathData="M89,42m-5.5,0a5.5,5.5 0,1 1,11 0a5.5,5.5 0,1 1,-11 0" />
+    <path
+        android:fillColor="#FF6B7A"
+        android:pathData="M20,71m-4.8,0a4.8,4.8 0,1 1,9.6 0a4.8,4.8 0,1 1,-9.6 0" />
+</vector>

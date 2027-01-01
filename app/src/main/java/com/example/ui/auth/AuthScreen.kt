@@ -267,7 +267,7 @@ fun AuthScreen(
                     Box(modifier = Modifier.fillMaxSize()) {
                         Image(
                             painter = painterResource(id = R.drawable.img_hero_celebration_1794641319687),
-                            contentDescription = "WishDay Calendar Celebration Banner",
+                            contentDescription = "Eventos Celebration Banner",
                             modifier = Modifier.fillMaxSize(),
                             contentScale = ContentScale.Crop
                         )
@@ -291,8 +291,8 @@ fun AuthScreen(
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             Image(
-                                painter = painterResource(id = R.drawable.wishday_calendar_logo_1795608301309),
-                                contentDescription = "WishDay Calendar Logo",
+                                painter = painterResource(id = R.drawable.ic_daykith_logo),
+                                contentDescription = "Eventos Logo",
                                 modifier = Modifier
                                     .size(34.dp)
                                     .clip(RoundedCornerShape(10.dp))
@@ -302,7 +302,7 @@ fun AuthScreen(
                                 color = Color(0x990A0D18)
                             ) {
                                 Text(
-                                    text = "WISHDAY CALENDAR",
+                                    text = "EVENTOS",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = ChampagneGold,
                                     fontWeight = FontWeight.Bold,

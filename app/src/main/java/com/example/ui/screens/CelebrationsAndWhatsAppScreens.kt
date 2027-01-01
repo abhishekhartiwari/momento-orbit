@@ -166,11 +166,19 @@ fun CelebrationsAndCategoriesScreen(
             .padding(horizontal = 16.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        // Summary Stats Row (Fixed: Events & Tasks filter now includes BOTH EVENT and TASK!)
-        val bdayCount = events.count { it.eventType == EventType.BIRTHDAY.name }
-        val annivCount = events.count { it.eventType == EventType.ANNIVERSARY.name }
-        val eventTaskCount = events.count {
-            it.eventType == EventType.EVENT.name || it.eventType == EventType.TASK.name
+        // Summary Stats Row (single-pass remembered calculation)
+        val (bdayCount, annivCount, eventTaskCount) = remember(events) {
+            var bdays = 0
+            var annivs = 0
+            var other = 0
+            for (ev in events) {
+                when (ev.eventType) {
+                    EventType.BIRTHDAY.name -> bdays++
+                    EventType.ANNIVERSARY.name -> annivs++
+                    EventType.EVENT.name, EventType.TASK.name -> other++
+                }
+            }
+            Triple(bdays, annivs, other)
         }
 
         Row(
@@ -1107,7 +1115,7 @@ fun SyncCloudAndWidgetScreen(
 ) {
     val context = LocalContext.current
     val currentUser = Firebase.auth.currentUser
-    val displayName = currentUser?.displayName?.ifBlank { null } ?: "WishDay User"
+    val displayName = currentUser?.displayName?.ifBlank { null } ?: "Eventos User"
     val currentEmail = currentUser?.email ?: ""
     val currentUid = currentUser?.uid ?: "signed-in-user"
     val projectId = remember {
@@ -1118,7 +1126,7 @@ fun SyncCloudAndWidgetScreen(
             "gen-lang-client-0132174660"
         }
     }
-    val avatarInitial = displayName.firstOrNull()?.uppercaseChar()?.toString() ?: "W"
+    val avatarInitial = displayName.firstOrNull()?.uppercaseChar()?.toString() ?: "E"
 
     val calendarPermissionsLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestMultiplePermissions()
@@ -1230,14 +1238,17 @@ fun SyncCloudAndWidgetScreen(
                     )
                 }
                 Text(
-                    text = "Import existing schedules, birthdays, and meetings from your device calendar or export WishDay Calendar events with yearly recurrence.",
+                    text = "Import existing schedules, birthdays, and meetings from your device calendar or export Eventos events with yearly recurrence.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
 
                 if (userPreferences.lastGoogleCalendarSyncEpochMs > 0L) {
-                    val formatted = SimpleDateFormat("MMM d, hh:mm a", Locale.getDefault())
-                        .format(Date(userPreferences.lastGoogleCalendarSyncEpochMs))
+                    val lastSyncMs = userPreferences.lastGoogleCalendarSyncEpochMs
+                    val formatted = remember(lastSyncMs) {
+                        SimpleDateFormat("MMM d, hh:mm a", Locale.getDefault())
+                            .format(Date(lastSyncMs))
+                    }
                     Text(
                         text = "Last synced: $formatted",
                         style = MaterialTheme.typography.labelMedium,
@@ -1380,7 +1391,7 @@ fun SyncCloudAndWidgetScreen(
                             val json = DefaultCatalog.buildJsonBackup(events, categories, templates)
                             WhatsAppHelper.shareText(
                                 context = context,
-                                title = "WishDay Calendar Backup JSON",
+                                title = "Eventos Backup JSON",
                                 text = json
                             )
                         },
@@ -1530,7 +1541,7 @@ fun SyncCloudAndWidgetScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                text = "✨ WishDay Calendar",
+                                text = "✨ Eventos",
                                 color = ChampagneGold,
                                 fontWeight = FontWeight.Bold,
                                 style = MaterialTheme.typography.labelLarge

@@ -19,7 +19,12 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withTimeout
 import org.json.JSONObject
+import java.time.DayOfWeek
 import java.time.LocalDate
+import java.time.Month
+import java.time.format.TextStyle
+import java.time.temporal.TemporalAdjusters
+import java.util.Locale
 
 private const val TAG = "VoiceAiParser"
 private const val PRIMARY_TIMEOUT_MS = 25_000L
@@ -209,14 +214,197 @@ class VoiceAiParser {
             )
             Result.success(parsed)
         } catch (e: TimeoutCancellationException) {
-            Log.e(TAG, "Voice AI parsing timed out", e)
-            Result.failure(Exception("AI natural language parsing timed out. Please try again."))
+            Log.w(TAG, "Voice AI parsing timed out; using on-device fallback parser", e)
+            Result.success(parseLocally(utterance, referenceDate))
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            Log.e(TAG, "Voice AI parsing failed", e)
-            Result.failure(Exception(e.localizedMessage ?: "Failed to parse natural language entry."))
+            Log.w(TAG, "Voice AI parsing failed; using on-device fallback parser", e)
+            Result.success(parseLocally(utterance, referenceDate))
         }
+    }
+
+    /**
+     * Fast deterministic on-device parser used as an instant fallback when
+     * offline or when Firebase AI is unavailable/times out.
+     */
+    internal fun parseLocally(
+        utterance: String,
+        referenceDate: LocalDate = LocalDate.now()
+    ): ParsedNaturalLanguageEvent {
+        val trimmed = utterance.trim()
+        val lower = trimmed.lowercase(Locale.ROOT)
+
+        val eventType = when {
+            lower.startsWith("buy ") || lower.contains("pick up") || lower.contains("task") ||
+                lower.contains("chore") || lower.contains("todo") || lower.contains("to-do") ||
+                lower.startsWith("pay ") || lower.startsWith("call ") -> EventType.TASK
+            lower.contains("birthday") || lower.contains("bday") || lower.contains("b'day") -> EventType.BIRTHDAY
+            lower.contains("anniversary") || lower.contains("wedding") -> EventType.ANNIVERSARY
+            else -> EventType.EVENT
+        }
+
+        val resolvedDate = resolveDateLocally(lower, referenceDate)
+        val resolvedTime = resolveTimeLocally(lower)
+        val originYear = resolveOriginYearLocally(lower, referenceDate.year)
+        val phone = Regex("(\\+?[0-9][0-9\\s-]{6,15}[0-9])").find(trimmed)?.value?.trim().orEmpty()
+        val contactName = extractNameLocally(trimmed, eventType)
+
+        val title = when {
+            eventType == EventType.BIRTHDAY && contactName.isNotBlank() -> "$contactName's Birthday"
+            eventType == EventType.ANNIVERSARY && contactName.isNotBlank() -> "$contactName Anniversary"
+            else -> trimmed
+                .replace(Regex("^(add|remind me of|remind me to|create|schedule|put)\\s+", RegexOption.IGNORE_CASE), "")
+                .replace(Regex("\\s+(on|at|this|next|tomorrow|today)\\b.*$", RegexOption.IGNORE_CASE), "")
+                .trim()
+                .replaceFirstChar { if (it.isLowerCase()) it.titlecase(Locale.getDefault()) else it.toString() }
+                .take(60)
+                .ifBlank { trimmed.take(40) }
+        }
+
+        val categoryName = when (eventType) {
+            EventType.BIRTHDAY -> "Birthday"
+            EventType.ANNIVERSARY -> "Anniversary"
+            EventType.TASK -> "Daily Task"
+            EventType.EVENT -> "Event"
+        }
+
+        val colorHex = when (eventType) {
+            EventType.BIRTHDAY -> "#FF6B7A"
+            EventType.ANNIVERSARY -> "#FFD166"
+            EventType.TASK -> "#B398FF"
+            EventType.EVENT -> "#3FD6C6"
+        }
+
+        val template = when (eventType) {
+            EventType.BIRTHDAY -> "Happy Birthday, {name}! Wishing you joy, health, and a wonderful year ahead!"
+            EventType.ANNIVERSARY -> "Happy Anniversary, {name}! Wishing you many more wonderful years together!"
+            EventType.TASK -> ""
+            EventType.EVENT -> "Hi {name}! Quick reminder for {event} on {date} at {time}."
+        }
+
+        return ParsedNaturalLanguageEvent(
+            title = title,
+            eventType = eventType,
+            dateIso = resolvedDate.toString(),
+            time24 = resolvedTime,
+            contactName = contactName,
+            contactPhone = phone,
+            categoryName = categoryName,
+            colorHex = colorHex,
+            notes = if (trimmed != title) "Captured via voice: \"$trimmed\"" else "",
+            whatsappTemplate = template,
+            recurringYearly = eventType == EventType.BIRTHDAY || eventType == EventType.ANNIVERSARY,
+            originYear = originYear
+        )
+    }
+
+    private fun resolveDateLocally(lower: String, referenceDate: LocalDate): LocalDate {
+        if ("day after tomorrow" in lower) return referenceDate.plusDays(2)
+        if ("tomorrow" in lower) return referenceDate.plusDays(1)
+        if ("today" in lower || "tonight" in lower) return referenceDate
+
+        // ISO date yyyy-MM-dd
+        Regex("\\b([0-9]{4})-([0-9]{2})-([0-9]{2})\\b").find(lower)?.let { m ->
+            return try {
+                LocalDate.of(m.groupValues[1].toInt(), m.groupValues[2].toInt(), m.groupValues[3].toInt())
+            } catch (_: Exception) {
+                referenceDate
+            }
+        }
+
+        // Weekday names (e.g., "next Friday", "this Saturday")
+        val dayMatch = DayOfWeek.entries.firstOrNull { dow ->
+            lower.contains(dow.name.lowercase(Locale.ROOT))
+        }
+        if (dayMatch != null) {
+            return referenceDate.with(TemporalAdjusters.next(dayMatch))
+        }
+
+        // Month name + day (e.g. "December 18th", "18 Dec", "Nov 28")
+        val monthMap = buildMap {
+            Month.entries.forEach { m ->
+                put(m.getDisplayName(TextStyle.FULL, Locale.ENGLISH).lowercase(Locale.ROOT), m)
+                put(m.getDisplayName(TextStyle.SHORT, Locale.ENGLISH).lowercase(Locale.ROOT), m)
+            }
+            put("sept", Month.SEPTEMBER)
+        }
+        val monthPattern = monthMap.keys.sortedByDescending { it.length }.joinToString("|")
+        val monthFirst = Regex("\\b($monthPattern)\\.?\\s+([0-9]{1,2})(?:st|nd|rd|th)?\\b").find(lower)
+        val dayFirst = Regex("\\b([0-9]{1,2})(?:st|nd|rd|th)?\\s+(?:of\\s+)?($monthPattern)\\.?\\b").find(lower)
+
+        val matchedMonthDay = when {
+            monthFirst != null -> monthMap[monthFirst.groupValues[1]] to monthFirst.groupValues[2].toIntOrNull()
+            dayFirst != null -> monthMap[dayFirst.groupValues[2]] to dayFirst.groupValues[1].toIntOrNull()
+            else -> null
+        }
+
+        if (matchedMonthDay != null) {
+            val (month, day) = matchedMonthDay
+            if (month != null && day != null && day in 1..31) {
+                val safeDay = day.coerceAtMost(month.maxLength())
+                return try {
+                    var candidate = LocalDate.of(referenceDate.year, month, safeDay)
+                    if (candidate.isBefore(referenceDate)) candidate = candidate.plusYears(1)
+                    candidate
+                } catch (_: Exception) {
+                    referenceDate
+                }
+            }
+        }
+
+        return referenceDate
+    }
+
+    private fun resolveTimeLocally(lower: String): String {
+        val amPmMatch = Regex("\\b([0-1]?[0-9])(?::([0-5][0-9]))?\\s*(a\\.?m\\.?|p\\.?m\\.?)\\b").find(lower)
+        if (amPmMatch != null) {
+            var hour = amPmMatch.groupValues[1].toIntOrNull() ?: 9
+            val minute = amPmMatch.groupValues[2].toIntOrNull() ?: 0
+            val isPm = amPmMatch.groupValues[3].startsWith("p")
+            if (isPm && hour < 12) hour += 12
+            if (!isPm && hour == 12) hour = 0
+            return String.format(Locale.US, "%02d:%02d", hour.coerceIn(0, 23), minute.coerceIn(0, 59))
+        }
+        val h24Match = Regex("\\b(?:at\\s+)?([01]?[0-9]|2[0-3]):([0-5][0-9])\\b").find(lower)
+        if (h24Match != null) {
+            val hour = h24Match.groupValues[1].toIntOrNull() ?: 9
+            val minute = h24Match.groupValues[2].toIntOrNull() ?: 0
+            return String.format(Locale.US, "%02d:%02d", hour, minute)
+        }
+        return when {
+            "evening" in lower || "tonight" in lower -> "19:00"
+            "afternoon" in lower -> "14:00"
+            "noon" in lower -> "12:00"
+            else -> "09:00"
+        }
+    }
+
+    private fun resolveOriginYearLocally(lower: String, currentYear: Int): Int {
+        val explicit = Regex("\\b(?:born in|since|from|in year)\\s+(19[0-9]{2}|20[0-2][0-9])\\b").find(lower)
+        explicit?.groupValues?.get(1)?.toIntOrNull()?.let { return it }
+
+        val ordinal = Regex("\\b([1-9][0-9]?)(?:st|nd|rd|th)\\s+(?:wedding\\s+)?(?:birthday|anniversary)\\b").find(lower)
+        ordinal?.groupValues?.get(1)?.toIntOrNull()?.let { years ->
+            return (currentYear - years).coerceAtLeast(0)
+        }
+        return 0
+    }
+
+    private fun extractNameLocally(text: String, eventType: EventType): String {
+        val possessive = Regex("(?:add|remind me of|save|schedule)?\\s*([A-Z][a-zA-Z&\\s]{1,28}?)(?:'s|’s)\\s+(?:\\d+(?:st|nd|rd|th)\\s+)?(?:wedding\\s+)?(?:birthday|bday|anniversary)", RegexOption.IGNORE_CASE)
+            .find(text)
+        if (possessive != null) {
+            return possessive.groupValues[1]
+                .replace(Regex("^(add|remind me of|remind me|save|schedule|for|of)\\s+", RegexOption.IGNORE_CASE), "")
+                .trim()
+                .replaceFirstChar { if (it.isLowerCase()) it.titlecase(Locale.getDefault()) else it.toString() }
+        }
+        if (eventType == EventType.BIRTHDAY || eventType == EventType.ANNIVERSARY) {
+            val afterFor = Regex("\\b(?:for|of)\\s+([A-Z][a-zA-Z]{1,20})\\b").find(text)
+            if (afterFor != null) return afterFor.groupValues[1].trim()
+        }
+        return ""
     }
 
     suspend fun craftPersonalizedWhatsAppWish(

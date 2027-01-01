@@ -1,5 +1,5 @@
 {
-  "name": "WishDay Calendar",
+  "name": "Eventos",
   "description": "Smart birthday, anniversary, and event calendar with 12M/4M/1M/Day views, AI voice entry, WhatsApp wish reminders, Google Calendar sync, and Cloud Firestore backup.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]

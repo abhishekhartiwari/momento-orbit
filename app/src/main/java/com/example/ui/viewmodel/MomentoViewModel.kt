@@ -287,7 +287,7 @@ class MomentoViewModel(
         onComplete: () -> Unit = {}
     ) {
         viewModelScope.launch {
-            val isUpdate = event.id.isNotBlank() && event.createdAt != null
+            val isUpdate = event.id.isNotBlank()
             val result = if (isUpdate) {
                 repository.updateEvent(event.copy(syncedToGoogleCalendar = syncToGoogleCalendar || event.syncedToGoogleCalendar))
                     .map { event.id }
@@ -463,7 +463,7 @@ class MomentoViewModel(
                     themePreferences.recordGoogleCalendarSyncTimestamp()
                     themePreferences.recordCloudSyncTimestamp()
                     refreshHomeWidget(context)
-                    _statusBanner.value = "Synced $added new events from Google Calendar to WishDay Calendar!"
+                    _statusBanner.value = "Synced $added new events from Google Calendar to Eventos!"
                 }
             }.onFailure { err ->
                 _statusBanner.value = "Calendar sync note: ${err.localizedMessage}"
